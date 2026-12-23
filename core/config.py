@@ -2,41 +2,23 @@
 # FROZEN after T+0:35.
 # Bump PROMPT_VERSION if prompts or schemas change.
 
-from datetime import date
 from math import inf
 
-# ── DEMO ANCHOR ──────────────────────────────────────────────────────
-DEMO_DATE      = date(2026, 7, 18)
-PROMPT_VERSION = "v1"
+# ── LLM ──────────────────────────────────────────────────────────────
+PROMPT_VERSION = "v2"
 MODEL_ID       = "gemma4:e4b-it-qat"    # [VERIFY exact tag tonight]
 OLLAMA_HOST    = "http://127.0.0.1:11434"
 OLLAMA_TIMEOUT = 60.0                   # seconds, never blocks past this
 
 # ── THE LEDGER RULE ──────────────────────────────────────────────────
-# Every rupee of outflow is EITHER a recurring template here OR
+# Every rupee of outflow is EITHER a recurring_outflows row OR
 # a one-off payable row in the database. NEVER BOTH.
 # The projector expands recurring templates into dated instances.
 # One-off payables land on their due dates.
 # Anything in both is subtracted twice — this is enforced by test B18.
 #
-# CURRENT CONFIGURATION:
-#   Rent (₹45,000, due Jul 20)   → ONE-OFF PAYABLE ROW (not recurring)
-#   Salaries (₹1,20,000, Jul 31) → ONE-OFF PAYABLE ROW (not recurring)
-#   Broadband (₹4,500, recurring) → RECURRING TEMPLATE only
-#
-# Because the demo is a single snapshot at Jul 18, rent+salary are
-# one-off rows. The recurring template set is minimal for the demo.
-RECURRING_OUTFLOWS: dict[str, tuple[float, int]] = {
-    # name: (amount, day-of-month)
-    "broadband": (4_500, 25),
-    # rent and salaries are one-off payable rows for this demo window
-    # they would become recurring templates in a production deployment
-}
-MONTHLY_BURN = 169_500.0   # rent + salaries + broadband (kept for runway calculation)
-DAILY_BURN   = MONTHLY_BURN / 30   # 5_650.0
-
-# Materials (₹35,000 Sharma Timber) = ONE-OFF PAYABLE ROW
-# GST = quarterly → DATED PAYABLE ROW when due, never monthly burn
+# Recurring costs, monthly costs and the analysis date belong to each
+# business, so they live in the ledger database (see core/repository.py).
 
 # ── FINANCIAL CONSTANTS ──────────────────────────────────────────────
 MIN_CASH_BUFFER      = 50_000   # Fixed safety floor. Never spend below this.
@@ -47,10 +29,6 @@ ANOMALY_MIN_HISTORY  = 3        # Minimum payment records to compute t-score
 # Kept for backward compatibility with any import that references them.
 ANOMALY_WATCH_Z      = 1.5      # was z-score; now unused (dynamic t per client)
 ANOMALY_FLAG_Z       = 2.5      # was z-score; now unused (dynamic t per client)
-
-# EXCLUDE_INFLOWS_Z: AR t_score >= this threshold → excluded from baseline projection
-# Semantically: exclude invoices where t_score >= 2.0 (clearly anomalous)
-EXCLUDE_INFLOWS_Z    = 2.0
 
 # ── RISK WEIGHTS ─────────────────────────────────────────────────────
 # current_ratio DELETED: equals quick_ratio for services (no inventory)

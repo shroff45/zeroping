@@ -2,7 +2,7 @@
 
 from datetime import date, timedelta
 from core.schemas import CompanySnapshot, GSTEvent, GSTCalendar
-from core.config import DEMO_DATE, GST_ANNUAL_DATES, GST_URGENT_DAYS, GST_UPCOMING_DAYS
+from core.config import GST_ANNUAL_DATES, GST_URGENT_DAYS, GST_UPCOMING_DAYS
 
 def gst_calendar(snap: CompanySnapshot) -> GSTCalendar:
     events = []
@@ -21,14 +21,14 @@ def gst_calendar(snap: CompanySnapshot) -> GSTCalendar:
             continue
             
         # Calculate date for this year
-        y = DEMO_DATE.year
+        y = snap.as_of.year
         event_date = date(y, m, dom)
         
         # If it's already past by more than 30 days, check next year
-        if event_date < DEMO_DATE - timedelta(days=30):
+        if event_date < snap.as_of - timedelta(days=30):
             event_date = date(y + 1, m, dom)
             
-        days_until = (event_date - DEMO_DATE).days
+        days_until = (event_date - snap.as_of).days
         
         if days_until < 0:
             urgency = "OVERDUE"

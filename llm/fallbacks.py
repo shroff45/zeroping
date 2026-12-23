@@ -156,11 +156,11 @@ def email_fallback(result: AnalysisResult, client_name: str) -> dict:
             f"payment at the earliest, or share a timeline.\n\n"
             f"Please don't hesitate to reach out if there's "
             f"anything we can clarify.\n\n"
-            f"Warm regards,\nPriya Designs"
+            f"Warm regards,\n{result.snapshot.company_name}"
         ),
 
         "whatsapp": (
-            f"Hi, this is Priya Designs. Our invoice of {amt} "
+            f"Hi, this is {result.snapshot.company_name}. Our invoice of {amt} "
             f"is {apex.days_overdue} days overdue. "
             f"Could you share a payment date? Thank you."
         ),

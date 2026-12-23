@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from typing import Literal, Optional
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class _Frozen(BaseModel):
@@ -45,9 +45,18 @@ class MonthlyNet(_Frozen):
     net_flow: float
 
 
+class RecurringOutflow(_Frozen):
+    name: str
+    amount: float = Field(gt=0)
+    day_of_month: int = Field(ge=1, le=31)
+
+
 class CompanySnapshot(_Frozen):
-    as_of: date
+    as_of: date                             # every engine measures dates from here
+    company_name: str
     cash_balance: float
+    monthly_costs: float = Field(gt=0)      # used for runway and DPO
+    recurring_outflows: tuple[RecurringOutflow, ...]
     receivables: tuple[Receivable, ...]
     payables: tuple[Payable, ...]
     payment_history: tuple[PaymentRecord, ...]
@@ -147,6 +156,7 @@ class WhatIfResult(_Frozen):
     delta_cash: float
     new_crossover_day: Optional[int]
     new_risk_level: Literal["LOW", "MODERATE", "HIGH", "CRITICAL"]
+    new_runway_days: float
     payments_unlocked: tuple[str, ...]
 
 
@@ -177,6 +187,12 @@ def make_fixture_snapshot() -> CompanySnapshot:
     from datetime import date
     return CompanySnapshot(
         as_of=date(2026, 7, 18),
+        company_name="Priya Designs",
+        monthly_costs=169_500.0,  # rent + salaries + broadband
+        recurring_outflows=(
+            # Rent and salaries are one-off payables in the demo, so they are not repeated here.
+            RecurringOutflow(name="Broadband", amount=4_500.0, day_of_month=25),
+        ),
         cash_balance=117_000.0,   # tuned: cash > rent(45k) + buffer(50k) → G14 PAY_NOW
         receivables=(
             Receivable(
@@ -188,7 +204,7 @@ def make_fixture_snapshot() -> CompanySnapshot:
             Receivable(
                 client="Metro Interiors",
                 amount=48_000.0,
-                issue_date=date(2026, 6, 17),
+                issue_date=date(2026, 6, 16),
                 terms_days=30,
             ),
         ),
@@ -201,18 +217,18 @@ def make_fixture_snapshot() -> CompanySnapshot:
                 flexible=False,
             ),
             Payable(
-                payee="Staff Salaries",
-                amount=120_000.0,
-                due_date=date(2026, 7, 31),
-                category="salary",
-                flexible=False,
-            ),
-            Payable(
                 payee="Sharma Timber",
                 amount=35_000.0,
                 due_date=date(2026, 7, 28),
                 category="vendor",
                 flexible=True,
+            ),
+            Payable(
+                payee="Staff Salaries",
+                amount=120_000.0,
+                due_date=date(2026, 7, 31),
+                category="salary",
+                flexible=False,
             ),
             Payable(
                 payee="GST Q1 FY27",

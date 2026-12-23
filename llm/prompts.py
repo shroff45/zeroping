@@ -155,13 +155,14 @@ def email_messages(result: AnalysisResult, client_name: str) -> list[dict]:
 
     system = (
         "You are drafting a professional collection email "
-        "for an Indian design studio owner.\n"
+        "for the owner of a small Indian business.\n"
         "Firm but respectful tone.\n"
         "Copy all amounts exactly as given.\n"
         "Return JSON only.\n"
     )
 
     user = (
+        f"From (sign off with this name): {result.snapshot.company_name}\n"
         f"Client: {client_name}\n"
         f"Invoice amount: {amount_str}\n"
         f"Days since issue: {days_since}\n"

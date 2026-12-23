@@ -29,7 +29,34 @@ def get_engine() -> sa.Engine:
             connect_args={"check_same_thread": False},
         )
         sa.event.listen(_engine, "connect", _apply_pragmas)
+        _upgrade(_engine)
     return _engine
+
+
+def _upgrade(engine: sa.Engine) -> None:
+    """
+    Add the per-business columns to a ledger made by an earlier version.
+    Those versions applied the demo date and costs to every ledger, so an
+    upgraded ledger keeps them until the owner enters their own details.
+    """
+    with engine.begin() as conn:
+        columns = {r[1] for r in conn.execute(sa.text("PRAGMA table_info(company)"))}
+        if not columns or "monthly_costs" in columns:
+            return
+        for name in ("name", "as_of_date", "monthly_costs"):
+            conn.execute(sa.text(f"ALTER TABLE company ADD COLUMN {name} TEXT"))
+        conn.execute(sa.text(
+            "UPDATE company SET name = 'Priya Designs', "
+            "as_of_date = '2026-07-18', monthly_costs = '169500.0'"
+        ))
+        conn.execute(sa.text("""
+            CREATE TABLE recurring_outflows (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL, amount TEXT NOT NULL,
+                day_of_month INTEGER NOT NULL CHECK(day_of_month BETWEEN 1 AND 31)
+            )"""))
+        conn.execute(sa.text(
+            "INSERT INTO recurring_outflows VALUES (1, 'Broadband', '4500.0', 25)"
+        ))
 
 
 @contextmanager

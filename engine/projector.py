@@ -50,9 +50,6 @@ from scipy import stats
 from core.schemas import (
     CompanySnapshot, AnomalyResult, ProjectionResult,
 )
-from core.config import (
-    DEMO_DATE, RECURRING_OUTFLOWS, EXCLUDE_INFLOWS_Z,
-)
 
 
 def project_cashflow(
@@ -60,7 +57,7 @@ def project_cashflow(
     anom: AnomalyResult,
 ) -> ProjectionResult:
     """
-    Daily ledger simulation, 90 days from DEMO_DATE.
+    Daily ledger simulation, 90 days from snap.as_of.
     This is the DO-NOTHING baseline — optimizer result not applied.
     """
     try:
@@ -68,25 +65,25 @@ def project_cashflow(
         flows   = [0.0] * horizon
 
         # ── Step 1: Recurring outflows ─────────────────────────────
-        for month_offset in range(3):
-            for name, (amount, dom) in RECURRING_OUTFLOWS.items():
-                pay_date = _nth_day_of_month(DEMO_DATE, month_offset, dom)
-                day_idx  = (pay_date - DEMO_DATE).days
+        # 90 days can touch 4 calendar months
+        for month_offset in range(4):
+            for cost in snap.recurring_outflows:
+                pay_date = _nth_day_of_month(snap.as_of, month_offset, cost.day_of_month)
+                day_idx  = (pay_date - snap.as_of).days
                 if 0 <= day_idx < horizon:
-                    flows[day_idx] -= amount
+                    flows[day_idx] -= cost.amount
 
         # ── Step 2: One-off payables ───────────────────────────────
         for p in snap.payables:
-            day_idx = (p.due_date - DEMO_DATE).days
-            if 0 <= day_idx < horizon:
+            # Unpaid overdue bills are still owed, so they fall due today
+            day_idx = max(0, (p.due_date - snap.as_of).days)
+            if day_idx < horizon:
                 flows[day_idx] -= p.amount
 
         # ── Step 3: Expected inflows (exclude anomalous AR) ────────
-        # EXCLUDE_INFLOWS_Z is used as a t_score threshold here.
-        # (config name preserved for backward compat; semantically a t threshold)
         anomalous_clients = {
             a.client for a in anom.anomalies
-            if a.t_score >= EXCLUDE_INFLOWS_Z
+            if a.severity == "ANOMALY"
         }
         excluded: list[str] = []
 
@@ -104,7 +101,7 @@ def project_cashflow(
                 int(math.ceil(sum(hist) / len(hist))) if hist else r.terms_days
             )
             day_idx = (
-                r.issue_date + timedelta(days=expected_days) - DEMO_DATE
+                r.issue_date + timedelta(days=expected_days) - snap.as_of
             ).days
             if 0 <= day_idx < horizon:
                 flows[day_idx] += r.amount

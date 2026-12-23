@@ -151,6 +151,8 @@ def parse_csv(
             return [], [f"Cannot decode file: {source}"]
     elif hasattr(source, "read"):
         # File-like object (e.g., Streamlit UploadedFile)
+        # The same object comes back after a button click, already read to the end
+        source.seek(0)
         raw = source.read()
         if isinstance(raw, bytes):
             for encoding in ("utf-8-sig", "latin-1"):
@@ -241,7 +243,6 @@ def import_to_db(
         (inserted_count, errors)
     """
     import sqlalchemy as sa
-    from core.config import DEMO_DATE
 
     errors: list[str] = []
     inserted = 0

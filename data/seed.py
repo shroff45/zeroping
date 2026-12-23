@@ -62,7 +62,16 @@ def seed() -> None:
     conn.executescript("""
         CREATE TABLE company (
             id           INTEGER PRIMARY KEY CHECK(id=1),
-            cash_balance TEXT    NOT NULL
+            cash_balance TEXT    NOT NULL,
+            name          TEXT,
+            as_of_date    TEXT,             -- fixed date for the demo; NULL = today
+            monthly_costs TEXT
+        );
+        CREATE TABLE recurring_outflows (
+            id           INTEGER PRIMARY KEY,
+            name         TEXT    NOT NULL,
+            amount       TEXT    NOT NULL,
+            day_of_month INTEGER NOT NULL CHECK(day_of_month BETWEEN 1 AND 31)
         );
         CREATE TABLE clients (
             id      INTEGER PRIMARY KEY,
@@ -104,7 +113,13 @@ def seed() -> None:
     #   Cash after rent = 117000 - 45000 = 72000 → G15 value = 72000
     #   Salary (120000) > 72000 remaining → SCHEDULED → G16 ✓
     #   Sharma Timber (flexible, 35000) → DEFER (HIGH/CRITICAL) → G17 ✓
-    conn.execute("INSERT INTO company VALUES (1, '117000.0')")
+    # Monthly costs: rent 45,000 + salaries 1,20,000 + broadband 4,500
+    conn.execute(
+        "INSERT INTO company VALUES (1, '117000.0', 'Priya Designs', ?, '169500.0')",
+        (DEMO_DATE.isoformat(),),
+    )
+    # Rent and salaries are one-off payables below. Never list a cost in both places.
+    conn.execute("INSERT INTO recurring_outflows VALUES (1, 'Broadband', '4500.0', 25)")
 
     # ── Clients ───────────────────────────────────────────────────────
     conn.execute("INSERT INTO clients VALUES (1,'Apex Builders','apex@example.com')")

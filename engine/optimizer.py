@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from datetime import date
 from decimal import Decimal
 
 from core.schemas import (
@@ -67,7 +68,7 @@ from core.schemas import (
     PaymentDecision,
     PaymentPlan,
 )
-from core.config import DEMO_DATE, MIN_CASH_BUFFER, OPTIMIZER_HARD_DAYS
+from core.config import MIN_CASH_BUFFER, OPTIMIZER_HARD_DAYS
 from core.money import to_decimal, format_inr
 
 # Anomaly import for blocker identification
@@ -117,6 +118,7 @@ def optimize_payments(
         spendable   = float(spendable),
         in_crisis   = in_crisis,
         anomalous   = anomalous,
+        as_of       = snap.as_of,
     )
 
     if decisions is None:
@@ -127,6 +129,7 @@ def optimize_payments(
             spendable = float(spendable),
             in_crisis = in_crisis,
             anomalous = anomalous,
+            as_of     = snap.as_of,
         )
 
     return PaymentPlan(
@@ -135,12 +138,12 @@ def optimize_payments(
     )
 
 
-def _priority(payable, in_crisis: bool) -> float:
+def _priority(payable, in_crisis: bool, as_of: date) -> float:
     """
     Priority weight for MILP objective and greedy fallback.
     Higher = more urgent to pay.
     """
-    days_until = (payable.due_date - DEMO_DATE).days
+    days_until = (payable.due_date - as_of).days
 
     if not payable.flexible:
         if days_until <= 0:
@@ -165,6 +168,7 @@ def _solve_milp(
     spendable: float,
     in_crisis: bool,
     anomalous: dict,
+    as_of: date,
 ) -> list[PaymentDecision] | None:
     """
     Solve payment optimization via MILP (HiGHS).
@@ -183,7 +187,7 @@ def _solve_milp(
         from scipy.optimize import milp, LinearConstraint, Bounds
 
         n = len(payables)
-        priorities = [_priority(p, in_crisis) for p in payables]
+        priorities = [_priority(p, in_crisis, as_of) for p in payables]
         amounts    = [float(p.amount) for p in payables]
 
         # Objective: minimize -Σ priority_i × amount_i × x_i
@@ -203,7 +207,7 @@ def _solve_milp(
         # Enforce via bounds: fix x_i lower bound to 1 if forced
         lb_arr = np.zeros(n, dtype=float)
         for i, p in enumerate(payables):
-            days_until = (p.due_date - DEMO_DATE).days
+            days_until = (p.due_date - as_of).days
             if not p.flexible and days_until <= OPTIMIZER_HARD_DAYS:
                 lb_arr[i] = 1.0   # force into solution
 
@@ -225,7 +229,7 @@ def _solve_milp(
         running_cash = cash
 
         # Sort by priority descending to build cash_after sequence
-        order = sorted(range(n), key=lambda i: (_priority(payables[i], in_crisis)), reverse=True)
+        order = sorted(range(n), key=lambda i: (_priority(payables[i], in_crisis, as_of)), reverse=True)
 
         selected  = {i for i in range(n) if x[i] > 0.5}
         scheduled = {i for i in range(n) if i not in selected and not payables[i].flexible}
@@ -234,7 +238,7 @@ def _solve_milp(
         # PAY_NOW first (in priority order, to track cash_after)
         for i in order:
             p = payables[i]
-            days_until = (p.due_date - DEMO_DATE).days
+            days_until = (p.due_date - as_of).days
             if i in selected:
                 running_cash -= p.amount
                 decisions.append(PaymentDecision(
@@ -284,6 +288,7 @@ def _greedy_fallback(
     spendable: float,
     in_crisis: bool,
     anomalous: dict,
+    as_of: date,
 ) -> list[PaymentDecision]:
     """
     Greedy fallback when MILP fails.
@@ -299,7 +304,7 @@ def _greedy_fallback(
     running_cash = cash
 
     for _, p in sorted_payables:
-        days_until = (p.due_date - DEMO_DATE).days
+        days_until = (p.due_date - as_of).days
 
         if not p.flexible:
             can_afford = p.amount <= (running_cash - float(to_decimal(str(MIN_CASH_BUFFER))))

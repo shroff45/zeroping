@@ -84,7 +84,7 @@ def _render_invoice_upload() -> None:
             )
             if pdf_file:
                 with st.spinner("Parsing invoice…"):
-                    fields, errs = parse_invoice_pdf(pdf_file.read())
+                    fields, errs = parse_invoice_pdf(pdf_file.getvalue())
 
                 for e in errs:
                     st.warning(e)

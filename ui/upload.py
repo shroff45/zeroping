@@ -52,7 +52,7 @@ def render_upload_panel(location: str = "sidebar") -> None:
 
     # ── Parse immediately on upload ───────────────────────────────
     with st.spinner("Parsing statement…"):
-        pdf_bytes = uploaded.read()
+        pdf_bytes = uploaded.getvalue()
         summary, errors = parse_bank_statement(pdf_bytes)
 
     # ── Show any parse errors ─────────────────────────────────────

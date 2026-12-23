@@ -23,6 +23,18 @@ cp data/ledgeai.db data/golden.db
 streamlit run app.py
 ```
 
+### Using your own data
+
+The app opens with a sample business whose dates are fixed at 18 July 2026. Choose
+**Use my own data** to enter your business name, bank balance and regular monthly
+costs. This removes the sample data from your local ledger, and from then on every
+calculation uses today's date.
+
+Current limits: invoices and bank statements can be imported, but the app has no
+screen yet for one-off bills, past payment records or marking an invoice as paid.
+
+To prepare the AI text in advance, start Ollama and run `python warm_cache.py`.
+
 ## Architecture
 
 See `ARCHITECTURE.md` and the master plan in `docs/`.

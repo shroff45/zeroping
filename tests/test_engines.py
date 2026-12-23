@@ -76,7 +76,7 @@ def test_G03_runway_range(result):
     runway = result.liquidity.runway_days
     assert 11 <= runway <= 25, (
         f"Runway {runway} outside [11, 25]. "
-        "Adjust seed cash_balance or DAILY_BURN in config."
+        "Adjust seed cash_balance or monthly_costs."
     )
 
 
@@ -183,7 +183,7 @@ def test_G13_apex_excluded_from_projection(result):
     """G13: Anomalous Apex receivable excluded from baseline projection."""
     assert "Apex Builders" in result.projection.excluded_receivables, (
         f"Excluded: {result.projection.excluded_receivables}. "
-        "Apex t_score should exceed EXCLUDE_INFLOWS_Z threshold."
+        "Apex should be classified ANOMALY."
     )
 
 

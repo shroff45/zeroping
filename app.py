@@ -34,6 +34,7 @@ from llm.grounding import build_allowlist, is_grounded
 from llm.prompts import dashboard_messages, email_messages, SCHEMA_DASHBOARD, SCHEMA_EMAIL
 from llm.fallbacks import dashboard_fallback, email_fallback
 from ui.styles import inject_styles, risk_badge_html
+from ui.business import render_business_form, render_status
 from ui.upload import render_upload_panel
 
 # ── Page config (must be first Streamlit call) ────────────────────────
@@ -148,9 +149,15 @@ with st.sidebar:
             key="btn_regen",
         )
 
-    # Reset button
+    demo_ledger = render_status()
+
+    # Reset button. It overwrites the ledger, so real data needs a confirmation.
+    reset_ok = demo_ledger or st.checkbox(
+        "Delete my data and reload the sample business", key="reset_confirm"
+    )
     reset_clicked = st.button(
         "🔄 Reset demo data",
+        disabled=not reset_ok,
         use_container_width=True,
         key="btn_reset",
     )
@@ -276,6 +283,8 @@ if st.session_state.result is None:
     with col3:
         st.markdown("#### ✉️ Act")
         st.caption("Collection emails and payment plans in one click.")
+    st.divider()
+    render_business_form()
 
 else:
     result = st.session_state.result
@@ -303,6 +312,13 @@ else:
     with tab5:
         st.markdown("### 📂 Data Ingestion")
         st.markdown("Import your bank statement or receivables CSV to update the ledger.")
+        if demo_ledger:
+            st.info(
+                f"You are viewing the sample business. Anything you import is judged against "
+                f"{result.snapshot.as_of:%d %b %Y}. For real data, open **Use my own data** "
+                f"below first."
+            )
+        render_business_form()
         st.divider()
 
         data_col1, data_col2 = st.columns(2)

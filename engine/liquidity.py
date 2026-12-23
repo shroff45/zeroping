@@ -36,7 +36,7 @@ from decimal import Decimal
 
 from core.schemas import CompanySnapshot, AnomalyResult, LiquidityResult
 from core.config import (
-    DAILY_BURN, MIN_CASH_BUFFER,
+    MIN_CASH_BUFFER,
     WEIGHT_RUNWAY, WEIGHT_RQ, WEIGHT_QR, WEIGHT_DSO,
     RUNWAY_SCORE_CAP, DSO_SCORE_CAP,
 )
@@ -61,7 +61,7 @@ def score_liquidity(
     try:
         # ── Cast to Decimal immediately ───────────────────────────
         cash            = to_decimal(snap.cash_balance)
-        daily_burn      = to_decimal(DAILY_BURN)
+        daily_burn      = to_decimal(snap.monthly_costs) / Decimal("30")
         min_buffer      = to_decimal(MIN_CASH_BUFFER)
 
         # ── Total AR (all open receivables) ───────────────────────
@@ -83,18 +83,28 @@ def score_liquidity(
 
         # ── Total payables (current liabilities) ──────────────────
         total_payables = d_sum(p.amount for p in snap.payables)
+        # With no bills recorded, compare against one month of costs
+        liabilities    = total_payables or to_decimal(snap.monthly_costs)
 
         # ── Quick ratio: (cash + reliable_ar) / current_liabilities ─
         numerator   = cash + reliable_ar
-        quick_ratio = float(safe_divide(numerator, total_payables, default=Decimal("0")))
+        quick_ratio = float(safe_divide(numerator, liabilities, default=Decimal("0")))
 
         # ── DSO: Days Sales Outstanding ───────────────────────────
         # DSO = (total_ar / total_monthly_ar) × 30
         # approximate total_monthly_ar from average monthly net flow inflow
         monthly_nets = [to_decimal(m.net_flow) for m in snap.monthly_history]
         pos_nets     = [n for n in monthly_nets if n > Decimal("0")]
-        avg_monthly_inflow = safe_divide(d_sum(pos_nets), Decimal(str(len(pos_nets))), Decimal("1"))
-        dso_days = float(safe_divide(total_ar, avg_monthly_inflow, Decimal("0")) * Decimal("30"))
+        if pos_nets:
+            avg_monthly_inflow = d_sum(pos_nets) / Decimal(len(pos_nets))
+            dso_days = float(safe_divide(total_ar, avg_monthly_inflow, Decimal("0")) * Decimal("30"))
+        else:
+            # No usable history: average age of open invoices, weighted by amount
+            aged = d_sum(
+                to_decimal(r.amount) * max(0, (snap.as_of - r.issue_date).days)
+                for r in snap.receivables
+            )
+            dso_days = float(safe_divide(aged, total_ar, Decimal("0")))
 
         # ── DPO: Days Payables Outstanding ────────────────────────
         # DPO = (total_payables / COGS_90d) × 90

@@ -18,7 +18,6 @@ import plotly.graph_objects as go
 
 from core.schemas import AnalysisResult, CompanySnapshot
 from core.money import format_inr
-from core.config import DEMO_DATE
 
 
 def render(result: AnalysisResult, snap: CompanySnapshot) -> None:
@@ -30,7 +29,7 @@ def render(result: AnalysisResult, snap: CompanySnapshot) -> None:
     if proj.crossover_day is not None:
         st.error(
             f"⚠️ **Cash out projected: Day {proj.crossover_day}** "
-            f"({_day_to_date(proj.crossover_day)}) — "
+            f"({_day_to_date(snap.as_of, proj.crossover_day)}) — "
             f"act before this date."
         )
     else:
@@ -227,10 +226,10 @@ def _render_daily_table(proj) -> None:
     st.markdown("\n".join(rows))
 
 
-def _day_to_date(day_offset: int) -> str:
+def _day_to_date(as_of, day_offset: int) -> str:
     """Convert day offset to readable date string."""
     from datetime import timedelta
-    target = DEMO_DATE + timedelta(days=day_offset)
+    target = as_of + timedelta(days=day_offset)
     return target.strftime("%b %d")
 
 

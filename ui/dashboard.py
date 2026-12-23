@@ -129,24 +129,10 @@ def _render_intervention_box(result: AnalysisResult, apex) -> None:
     The "one collection changes everything" moment.
     All numbers are engine-computed. Zero LLM involvement.
     """
-    from core.config import MIN_CASH_BUFFER, DAILY_BURN
+    from engine.what_if import what_if_scenario
 
-    # Simulate: what if Apex pays in full?
-    simulated_cash = (
-        result.payments.spendable_now + MIN_CASH_BUFFER
-        + apex.invoice_amount
-    )
-    simulated_runway = simulated_cash / DAILY_BURN
-
-    # Risk level after payment (rough — full engine not re-run)
-    if simulated_runway > 60:
-        sim_risk = "LOW"
-    elif simulated_runway > 30:
-        sim_risk = "MODERATE"
-    elif simulated_runway > 15:
-        sim_risk = "HIGH"
-    else:
-        sim_risk = "CRITICAL"
+    # Re-run the real engines, so this box always agrees with the What-If tab
+    wif = what_if_scenario(result.snapshot, apex.client)
 
     st.markdown(
         '<div class="intervention-box">',
@@ -155,28 +141,28 @@ def _render_intervention_box(result: AnalysisResult, apex) -> None:
     st.markdown(f"#### 💡 One collection changes everything")
     st.markdown(
         f"If **{apex.client}** pays their "
-        f"**{format_inr(apex.invoice_amount)}** invoice:"
+        f"**{format_inr(wif.delta_cash)}** outstanding:"
     )
 
     ic1, ic2, ic3 = st.columns(3)
     with ic1:
         st.metric(
             "Risk level",
-            sim_risk,
+            wif.new_risk_level,
             delta=f"from {result.liquidity.risk_level}",
             delta_color="inverse",
         )
     with ic2:
         st.metric(
             "Cash runway",
-            f"{simulated_runway:.0f} days",
-            delta=f"+{simulated_runway - result.liquidity.runway_days:.0f} days",
+            f"{wif.new_runway_days:.0f} days",
+            delta=f"+{wif.new_runway_days - result.liquidity.runway_days:.0f} days",
         )
     with ic3:
         # Which payments get unblocked
         scheduled = [
             d for d in result.payments.decisions
-            if d.action == "SCHEDULED"
+            if d.action == "SCHEDULED" and d.payee in wif.payments_unlocked
         ]
         if scheduled:
             st.metric(

@@ -6,3 +6,4 @@ scipy==1.13.0
 sqlalchemy==2.0.30
 pydantic==2.7.1
 requests==2.32.3
+pypdf==7.4.2
