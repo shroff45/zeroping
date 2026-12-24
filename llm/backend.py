@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import requests
 
-from core.config import MODEL_ID, OLLAMA_HOST, OLLAMA_TIMEOUT
+from core.config import MODEL_ID, OLLAMA_HOST, OLLAMA_TIMEOUT, STRONG_TIMEOUT
 
 
 class OllamaBackend:
@@ -33,6 +33,7 @@ class OllamaBackend:
     ):
         self.model = model
         self.host  = host
+        self.timeout = OLLAMA_TIMEOUT if model == MODEL_ID else STRONG_TIMEOUT
 
     def health(self) -> bool:
         """
@@ -54,11 +55,26 @@ class OllamaBackend:
         except Exception:
             return False
 
+    def installed(self) -> dict[str, float]:
+        """
+        Models that run on this computer: {name: size in GB}, smallest first.
+        Ollama can also list cloud models. They would send the books out, so they are left out.
+        """
+        try:
+            r = requests.get(f"{self.host}/api/tags", timeout=0.8)
+            r.raise_for_status()
+            found = {m["name"]: m.get("size", 0) / 1e9 for m in r.json().get("models", [])
+                     if not (m.get("remote_host") or m.get("remote_model") or "cloud" in m["name"].split(":")[-1]
+                             or "embed" in m["name"])}
+        except Exception:
+            return {}
+        return dict(sorted(found.items(), key=lambda m: m[1]))
+
     def generate(
         self,
         messages: list[dict],
         schema: dict | None = None,
-        timeout: float = OLLAMA_TIMEOUT,
+        timeout: float | None = None,
     ) -> str | None:
         """
         Send messages to Ollama. Return content string or None.
@@ -70,7 +86,7 @@ class OllamaBackend:
 
         Returns None on:
           - Connection refused (Ollama not running)
-          - Timeout (> OLLAMA_TIMEOUT seconds)
+          - Timeout (longer than self.timeout)
           - HTTP error
           - Malformed response
           - Any exception whatsoever
@@ -95,7 +111,7 @@ class OllamaBackend:
             r = requests.post(
                 f"{self.host}/api/chat",
                 json=payload,
-                timeout=timeout,
+                timeout=timeout or self.timeout,
             )
             r.raise_for_status()
             data = r.json()

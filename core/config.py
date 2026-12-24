@@ -8,6 +8,7 @@ from math import inf
 PROMPT_VERSION = "v2"
 MODEL_ID       = "gemma4:e4b-it-qat"    # [VERIFY exact tag tonight]
 OLLAMA_HOST    = "http://127.0.0.1:11434"
+STRONG_TIMEOUT = 240.0                  # seconds, for a stronger model the owner chose
 OLLAMA_TIMEOUT = 60.0                   # seconds, never blocks past this
 
 # ── THE LEDGER RULE ──────────────────────────────────────────────────

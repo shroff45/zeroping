@@ -175,7 +175,8 @@ class AgenticBackend:
         if use_tools:
             payload["tools"] = TOOL_DEFINITIONS
         try:
-            r = requests.post(f"{self.llm.host}/api/chat", json=payload, timeout=OLLAMA_TIMEOUT)
+            r = requests.post(f"{self.llm.host}/api/chat", json=payload,
+                              timeout=getattr(self.llm, "timeout", OLLAMA_TIMEOUT))
             r.raise_for_status()
             message = r.json().get("message")
             return message if isinstance(message, dict) else None

@@ -62,6 +62,8 @@ the Hindi text, which no Hindi speaker has reviewed. This is not legal advice.
 
 ## Guided demo
 
+To test every button yourself, follow [TESTING.md](TESTING.md).
+
 Click **▶️ 3-minute demo** on the start page (or under Settings): one made-up late invoice, from first warning to claim file, in
 five steps. It uses the real rules and checks on a copy in memory, so it never opens your ledger and
 sends nothing. The AI step runs live and shows a saved answer, labelled as saved, if the model is off or

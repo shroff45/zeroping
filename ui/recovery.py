@@ -109,7 +109,7 @@ def render(result: AnalysisResult, llm: OllamaBackend, healthy: bool) -> None:
 def _plan(case: RecoveryCase, state: AgentRun, result: AnalysisResult, llm, others: tuple[str, ...]) -> None:
     """The AI's advice on the next step. It changes nothing by itself."""
     # Kept only while the case stays the same, so old advice is never shown
-    key = "ai_plan_" + hashlib.sha256((case.model_dump_json() + state.model_dump_json()).encode()).hexdigest()[:12]
+    key = "ai_plan_" + hashlib.sha256((llm.model + case.model_dump_json() + state.model_dump_json()).encode()).hexdigest()[:12]
     if key not in st.session_state:
         if not st.button("✨ Ask the AI what to do next", key="plan_ai",
                          help="It reads the messages, papers and payment history, then suggests one step."):

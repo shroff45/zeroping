@@ -37,6 +37,7 @@ from llm.prompts import dashboard_messages, SCHEMA_DASHBOARD
 from llm.fallbacks import dashboard_fallback
 from ui.styles import inject_styles
 from ui import demo, shell
+from ui.models import chosen_model, render_model_choice
 from ui.business import render_business_form, render_details_form, render_status
 
 # ── Page config (must be first Streamlit call) ────────────────────────
@@ -57,13 +58,8 @@ if "running"    not in st.session_state:
     st.session_state.running    = False
 
 
-# ── LLM backend (cached resource — one instance per session) ──────────
-@st.cache_resource(show_spinner=False)
-def _get_llm() -> OllamaBackend:
-    return OllamaBackend()
-
-
-llm     = _get_llm()
+# ── LLM backend, with the model chosen under Settings ─────────────────
+llm     = OllamaBackend(chosen_model())
 healthy = llm.health()
 
 
@@ -88,7 +84,7 @@ def _generate_narrative(
       dashboard: fallback_fn(result) → dict
       email:     fallback_fn(result, client_name) → dict
     """
-    key    = cache_key(result.snapshot_hash, prompt_kind)
+    key    = cache_key(result.snapshot_hash, prompt_kind, llm.model)
     cached = cache_get(key, bypass_cache=bypass)
 
     if cached:
@@ -220,8 +216,10 @@ else:
 
     shell.render_menus()
 
-    if notice := narr.pop("notice", None):
-        st.success(notice)
+    # The box is always there, so a message coming or going does not reset open tabs below
+    with st.container(key="notice"):
+        if notice := narr.pop("notice", None):
+            st.success(notice)
 
     with shell.page("dashboard"):
         dashboard.render(result, recovery.last_steps())
@@ -236,6 +234,7 @@ else:
     with shell.page(shell.MORE):
         st.markdown("### ⚙️ Settings")
         analyse_clicked, regen_clicked, reset_clicked = _controls(has_result=True)
+        render_model_choice(llm)
         dashboard.render_more(result, narr.get("dashboard"))
         _ask_gemma(result)
     with shell.page("data"):
@@ -332,4 +331,7 @@ if regen_clicked and st.session_state.result:
             fallback_fn=dashboard_fallback,
             bypass=True,
         )
+    if st.session_state.narratives["dashboard"] == dashboard_fallback(result):
+        st.session_state.narratives["notice"] = (
+            "The AI was too slow or its answer failed the number check, so this is the standard summary.")
     st.rerun()

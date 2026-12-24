@@ -9,7 +9,7 @@
 #   2. parse_bank_statement(pdf_bytes) → summary + errors
 #   3. Show summary to user for confirmation
 #   4. User clicks "Update Ledger" → writes to DB
-#   5. Prompts user to re-Analyse (session_state.result reset)
+#   5. Works everything out again
 #
 # WHY NOT AUTO-UPDATE:
 #   The user must confirm the parsed months before overwriting DB.
@@ -25,6 +25,7 @@ import streamlit as st
 from core.money import format_inr
 from data.bank_statement import parse_bank_statement, update_db_from_statement
 from core.db import get_session
+from ui.refresh import reanalyse
 
 
 def render_upload_panel() -> None:
@@ -106,13 +107,5 @@ def render_upload_panel() -> None:
             st.error(err)
 
         if not db_errors:
-            st.success(
-                f"✅ Updated {months_ok} months in ledger. "
-                + (f"Cash balance set to {format_inr(closing)}." if cash_ok else "")
-            )
-
-            # Force re-analysis on next click — stale result is now invalid
-            if "result" in st.session_state:
-                st.session_state.result     = None
-                st.session_state.narratives = {}
-            st.info("← Click **Analyse** to refresh the dashboard with your new data.")
+            reanalyse(f"Updated {months_ok} months. "
+                      + (f"Cash in bank is now {format_inr(closing)}." if cash_ok else ""))

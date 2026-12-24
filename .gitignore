@@ -17,6 +17,7 @@ data/ledgeai.db
 data/ledgeai.db-wal
 data/ledgeai.db-shm
 data/llm_cache.db
+data/ai_model.txt
 
 # Logs
 logs/*.log

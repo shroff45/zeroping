@@ -151,3 +151,11 @@ def test_cash_below_the_buffer_is_not_called_zero_days():
     title, big, _ = dashboard._cash_words(result)
     assert result.liquidity.runway_days == 0 and result.projection.crossover_day > 0
     assert title == "Below your safety buffer" and big.startswith(str(result.projection.crossover_day))
+
+
+def test_bank_statement_updates_the_dashboard(app):
+    data = (Path(__file__).parent.parent / "test_files" / "4_bank_statement.pdf").read_bytes()
+    app.file_uploader(key="bank_pdf_upload").upload("s.pdf", data, "application/pdf").run()
+    click(app, "confirm_upload_s.pdf")
+    assert any("Cash in bank is now ₹1,30,000" in m.value for m in app.success)
+    assert "₹1,30,000" in html(app)

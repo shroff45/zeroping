@@ -16,7 +16,7 @@ from core.schemas import (
     CompanySnapshot,
     WhatIfResult,
 )
-from core.money import to_decimal
+from core.money import format_inr, to_decimal
 
 
 def _after_payment(snap: CompanySnapshot, client_name: str) -> CompanySnapshot:
@@ -91,15 +91,10 @@ def what_if_scenario(
     )
 
     return WhatIfResult(
-        scenario_label=f"If {client_name} pays {format_inr_simple(delta)} today",
+        scenario_label=f"If {client_name} pays {format_inr(delta)} today",
         delta_cash=delta,
         new_crossover_day=new_proj.crossover_day,
         new_risk_level=new_liq.risk_level,
         new_runway_days=new_liq.runway_days,
         payments_unlocked=payments_unlocked,
     )
-
-
-def format_inr_simple(amount: float) -> str:
-    """Minimal inline formatter to avoid circular import from core.money."""
-    return f"₹{amount:,.0f}"

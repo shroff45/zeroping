@@ -50,7 +50,8 @@ def render_menus() -> None:
     with st.container(key="right_tabs"):
         for key, name, _ in PAGES:
             st.button(name, key=f"tab_{key}", on_click=go, args=(key,))
-    if st.session_state.pop("page_changed", False):
-        # A new page starts at its top, not where the last one was scrolled to
-        st.html(f"<script>/* {now} */document.querySelector('[data-testid=\"stMain\"]')?.scrollTo(0,0)</script>",
-                unsafe_allow_javascript=True)
+    # A new page starts at its top, not where the last one was scrolled to
+    with st.container(key="scroll_top"):
+        if st.session_state.pop("page_changed", False):
+            st.html(f"<script>/* {now} */document.querySelector('[data-testid=\"stMain\"]')?.scrollTo(0,0)</script>",
+                    unsafe_allow_javascript=True)
