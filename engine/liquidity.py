@@ -24,10 +24,11 @@
 #   score >= 50  → MODERATE
 #   score >= 25  → HIGH
 #   score <  25  → CRITICAL
+#   runway under CRITICAL_RUNWAY_DAYS → CRITICAL, whatever the score
 #
 # GATES:
-#   G01: risk_level == "CRITICAL"
-#   G02: risk_score < 25
+#   G01: risk_level == "CRITICAL" (short runway)
+#   G02: 25 <= risk_score < 50
 #   G03: runway_days between 11 and 22 (tuned per seed cash)
 
 from __future__ import annotations
@@ -36,9 +37,8 @@ from decimal import Decimal
 
 from core.schemas import CompanySnapshot, AnomalyResult, LiquidityResult
 from core.config import (
-    DAILY_BURN, MIN_CASH_BUFFER,
     WEIGHT_RUNWAY, WEIGHT_RQ, WEIGHT_QR, WEIGHT_DSO,
-    RUNWAY_SCORE_CAP, DSO_SCORE_CAP,
+    RUNWAY_SCORE_CAP, DSO_SCORE_CAP, DSO_MONTHS, CRITICAL_RUNWAY_DAYS,
 )
 from core.money import to_decimal, safe_divide, d_sum
 
@@ -61,8 +61,8 @@ def score_liquidity(
     try:
         # ── Cast to Decimal immediately ───────────────────────────
         cash            = to_decimal(snap.cash_balance)
-        daily_burn      = to_decimal(DAILY_BURN)
-        min_buffer      = to_decimal(MIN_CASH_BUFFER)
+        daily_burn      = to_decimal(snap.monthly_costs) / Decimal("30")
+        min_buffer      = to_decimal(snap.min_buffer)
 
         # ── Total AR (all open receivables) ───────────────────────
         total_ar = d_sum(r.amount for r in snap.receivables)
@@ -83,18 +83,32 @@ def score_liquidity(
 
         # ── Total payables (current liabilities) ──────────────────
         total_payables = d_sum(p.amount for p in snap.payables)
+        # With no bills recorded, compare against one month of costs
+        liabilities    = total_payables or to_decimal(snap.monthly_costs)
 
         # ── Quick ratio: (cash + reliable_ar) / current_liabilities ─
         numerator   = cash + reliable_ar
-        quick_ratio = float(safe_divide(numerator, total_payables, default=Decimal("0")))
+        quick_ratio = float(safe_divide(numerator, liabilities, default=Decimal("0")))
 
         # ── DSO: Days Sales Outstanding ───────────────────────────
-        # DSO = (total_ar / total_monthly_ar) × 30
-        # approximate total_monthly_ar from average monthly net flow inflow
-        monthly_nets = [to_decimal(m.net_flow) for m in snap.monthly_history]
-        pos_nets     = [n for n in monthly_nets if n > Decimal("0")]
-        avg_monthly_inflow = safe_divide(d_sum(pos_nets), Decimal(str(len(pos_nets))), Decimal("1"))
-        dso_days = float(safe_divide(total_ar, avg_monthly_inflow, Decimal("0")) * Decimal("30"))
+        # DSO = (total_ar / average monthly money in) × 30
+        # Money received stands in for sales. The current month is left out
+        # because it is not finished.
+        this_month = snap.as_of.strftime("%Y-%m")
+        received = [
+            to_decimal(m.money_in) for m in snap.monthly_history
+            if m.money_in is not None and m.month < this_month
+        ][-DSO_MONTHS:]
+        avg_money_in = safe_divide(d_sum(received), Decimal(len(received)), Decimal("0"))
+        if avg_money_in > 0:
+            dso_days = float(total_ar / avg_money_in * Decimal("30"))
+        else:
+            # No usable history: average age of open invoices, weighted by amount
+            aged = d_sum(
+                to_decimal(r.amount) * max(0, (snap.as_of - r.issue_date).days)
+                for r in snap.receivables
+            )
+            dso_days = float(safe_divide(aged, total_ar, Decimal("0")))
 
         # ── DPO: Days Payables Outstanding ────────────────────────
         # DPO = (total_payables / COGS_90d) × 90
@@ -153,7 +167,11 @@ def score_liquidity(
         risk_score = max(0, min(100, risk_score))
 
         # ── Risk level ────────────────────────────────────────────
-        if risk_score >= 75:
+        # An average can hide an emergency, so a short runway decides alone
+        short_runway = runway_raw < CRITICAL_RUNWAY_DAYS
+        if short_runway:
+            risk_level = "CRITICAL"
+        elif risk_score >= 75:
             risk_level = "LOW"
         elif risk_score >= 50:
             risk_level = "MODERATE"
@@ -173,6 +191,7 @@ def score_liquidity(
             risk_score=risk_score,
             risk_level=risk_level,
             runway_days=round(runway_days, 1),
+            short_runway=short_runway,
             quick_ratio=round(quick_ratio, 3),
             dso_days=round(dso_days, 1),
             dpo_days=round(dpo_days, 1),

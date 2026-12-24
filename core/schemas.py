@@ -11,7 +11,10 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from typing import Literal, Optional
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+from core.config import MIN_CASH_BUFFER
 
 
 class _Frozen(BaseModel):
@@ -43,11 +46,23 @@ class PaymentRecord(_Frozen):
 class MonthlyNet(_Frozen):
     month: str      # "2026-02"
     net_flow: float
+    money_in: float | None = Field(default=None, ge=0)   # None = not recorded
+
+
+class RecurringOutflow(_Frozen):
+    name: str
+    amount: float = Field(gt=0)
+    day_of_month: int = Field(ge=1, le=31)
 
 
 class CompanySnapshot(_Frozen):
-    as_of: date
+    as_of: date                             # every engine measures dates from here
+    company_name: str
     cash_balance: float
+    monthly_costs: float = Field(gt=0)      # used for runway and DPO
+    min_buffer: float = Field(default=MIN_CASH_BUFFER, ge=0)   # never plan to spend below this
+    udyam_number: str | None = None
+    recurring_outflows: tuple[RecurringOutflow, ...]
     receivables: tuple[Receivable, ...]
     payables: tuple[Payable, ...]
     payment_history: tuple[PaymentRecord, ...]
@@ -61,6 +76,7 @@ class LiquidityResult(_Frozen):
     risk_level: Literal["LOW", "MODERATE", "HIGH", "CRITICAL"]
     runway_days: float
     quick_ratio: float
+    short_runway: bool = False   # under CRITICAL_RUNWAY_DAYS, so CRITICAL at any score
     dso_days: float
     dpo_days: float              # DPO = (AP/COGS_90d) × 90
     ccc_days: float              # CCC = DSO - DPO (positive = structural cash gap)
@@ -81,6 +97,19 @@ class Anomaly(_Frozen):
     std_days: float
     severity: Literal["NORMAL", "WATCH", "ANOMALY"]
     censored: bool               # True = still unpaid, t understates true delay
+
+    @property
+    def unusual(self) -> bool:
+        """Late compared with this customer's own past payments."""
+        return self.t_anomaly > 0 and self.t_score >= self.t_anomaly
+
+    @property
+    def why(self) -> str:
+        """Why it was flagged, in words the owner would use."""
+        late = f"{self.days_overdue} days past the due date"
+        if self.unusual:
+            return f"they usually pay in about {self.mean_days:.0f} days, and it is {late}"
+        return f"it is {late}"
 
 
 class AnomalyResult(_Frozen):
@@ -147,6 +176,7 @@ class WhatIfResult(_Frozen):
     delta_cash: float
     new_crossover_day: Optional[int]
     new_risk_level: Literal["LOW", "MODERATE", "HIGH", "CRITICAL"]
+    new_runway_days: float
     payments_unlocked: tuple[str, ...]
 
 
@@ -177,6 +207,13 @@ def make_fixture_snapshot() -> CompanySnapshot:
     from datetime import date
     return CompanySnapshot(
         as_of=date(2026, 7, 18),
+        company_name="Priya Designs",
+        udyam_number="UDYAM-XX-00-0000000",
+        monthly_costs=169_500.0,  # rent + salaries + broadband
+        recurring_outflows=(
+            # Rent and salaries are one-off payables in the demo, so they are not repeated here.
+            RecurringOutflow(name="Broadband", amount=4_500.0, day_of_month=25),
+        ),
         cash_balance=117_000.0,   # tuned: cash > rent(45k) + buffer(50k) → G14 PAY_NOW
         receivables=(
             Receivable(
@@ -188,7 +225,7 @@ def make_fixture_snapshot() -> CompanySnapshot:
             Receivable(
                 client="Metro Interiors",
                 amount=48_000.0,
-                issue_date=date(2026, 6, 17),
+                issue_date=date(2026, 6, 16),
                 terms_days=30,
             ),
         ),
@@ -201,13 +238,6 @@ def make_fixture_snapshot() -> CompanySnapshot:
                 flexible=False,
             ),
             Payable(
-                payee="Staff Salaries",
-                amount=120_000.0,
-                due_date=date(2026, 7, 31),
-                category="salary",
-                flexible=False,
-            ),
-            Payable(
                 payee="Sharma Timber",
                 amount=35_000.0,
                 due_date=date(2026, 7, 28),
@@ -215,7 +245,14 @@ def make_fixture_snapshot() -> CompanySnapshot:
                 flexible=True,
             ),
             Payable(
-                payee="GST Q1 FY27",
+                payee="Staff Salaries",
+                amount=120_000.0,
+                due_date=date(2026, 7, 31),
+                category="salary",
+                flexible=False,
+            ),
+            Payable(
+                payee="GST July 2026",
                 amount=28_000.0,
                 due_date=date(2026, 8, 20),
                 category="tax",
@@ -237,11 +274,11 @@ def make_fixture_snapshot() -> CompanySnapshot:
             PaymentRecord(client="Metro Interiors", days_to_pay=35),
         ),
         monthly_history=(
-            MonthlyNet(month="2026-01", net_flow=22_000.0),
-            MonthlyNet(month="2026-02", net_flow=18_000.0),
-            MonthlyNet(month="2026-03", net_flow=15_000.0),
-            MonthlyNet(month="2026-04", net_flow=8_000.0),
-            MonthlyNet(month="2026-05", net_flow=-5_000.0),
-            MonthlyNet(month="2026-06", net_flow=-12_000.0),
+            MonthlyNet(month="2026-01", net_flow=22_000.0, money_in=191_500.0),
+            MonthlyNet(month="2026-02", net_flow=18_000.0, money_in=187_500.0),
+            MonthlyNet(month="2026-03", net_flow=15_000.0, money_in=184_500.0),
+            MonthlyNet(month="2026-04", net_flow=8_000.0, money_in=177_500.0),
+            MonthlyNet(month="2026-05", net_flow=-5_000.0, money_in=164_500.0),
+            MonthlyNet(month="2026-06", net_flow=-12_000.0, money_in=157_500.0),
         ),
     )

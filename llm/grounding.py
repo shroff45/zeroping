@@ -31,11 +31,11 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 import logging
 from pathlib import Path
 
 from core.schemas import AnalysisResult
-from core.config import MIN_CASH_BUFFER
 
 # Rejection log — reviewed post-demo to tune allowlist
 _LOG_PATH = Path("logs/grounding_rejections.log")
@@ -129,10 +129,11 @@ def build_allowlist(result: AnalysisResult) -> set[float]:
     # Common projection horizons
     allowed.add(60.0)
     allowed.add(90.0)
-    # Year
-    allowed.add(2026.0)
+    # Years covered by the 90-day forecast
+    as_of = result.snapshot.as_of
+    allowed |= {float(as_of.year), float((as_of + timedelta(days=90)).year)}
     # Buffer constant
-    allowed.add(float(MIN_CASH_BUFFER))
+    allowed.add(result.snapshot.min_buffer)
     # Common percentage denominators
     allowed.add(100.0)
     allowed.add(0.0)

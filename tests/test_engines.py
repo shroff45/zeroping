@@ -55,20 +55,19 @@ def allowed(result):
 
 # ── G01-G03: Liquidity ────────────────────────────────────────────────
 
+# Until DSO was corrected, the score itself was CRITICAL (20). It relied on a DSO
+# of 444 days. The score is now 32, and the short-runway rule sets the level.
+
 def test_G01_risk_level_critical(result):
-    """G01: Risk level must be CRITICAL for demo scenario."""
-    assert result.liquidity.risk_level == "CRITICAL", (
-        f"Expected CRITICAL, got {result.liquidity.risk_level}. "
-        "Tune seed cash_balance or monthly_history."
-    )
+    """G01: The demo business is CRITICAL because it has under 15 days of cash."""
+    assert result.liquidity.risk_level == "CRITICAL"
+    assert result.liquidity.short_runway
+    assert result.liquidity.dso_days == pytest.approx(39.5, abs=0.1)
 
 
-def test_G02_risk_score_below_25(result):
-    """G02: Risk score < 25 (CRITICAL threshold)."""
-    assert result.liquidity.risk_score < 25, (
-        f"Score {result.liquidity.risk_score} ≥ 25. "
-        "Tune seed to lower the score."
-    )
+def test_G02_risk_score_in_high_band(result):
+    """G02: The score alone would be HIGH (25 to 49)."""
+    assert 25 <= result.liquidity.risk_score < 50
 
 
 def test_G03_runway_range(result):
@@ -76,7 +75,7 @@ def test_G03_runway_range(result):
     runway = result.liquidity.runway_days
     assert 11 <= runway <= 25, (
         f"Runway {runway} outside [11, 25]. "
-        "Adjust seed cash_balance or DAILY_BURN in config."
+        "Adjust seed cash_balance or monthly_costs."
     )
 
 
@@ -183,7 +182,7 @@ def test_G13_apex_excluded_from_projection(result):
     """G13: Anomalous Apex receivable excluded from baseline projection."""
     assert "Apex Builders" in result.projection.excluded_receivables, (
         f"Excluded: {result.projection.excluded_receivables}. "
-        "Apex t_score should exceed EXCLUDE_INFLOWS_Z threshold."
+        "Apex should be classified ANOMALY."
     )
 
 
@@ -235,9 +234,9 @@ def test_G17_sharma_deferred(decisions):
 
 
 def test_G18_spendable_now(result, snap):
-    """G18: spendable_now = cash_balance - MIN_CASH_BUFFER."""
-    from core.config import MIN_CASH_BUFFER
-    expected = snap.cash_balance - MIN_CASH_BUFFER
+    """G18: spendable_now = cash_balance - snap.min_buffer."""
+
+    expected = snap.cash_balance - snap.min_buffer
     assert result.payments.spendable_now == pytest.approx(expected, abs=1.0), (
         f"spendable_now = {result.payments.spendable_now}, "
         f"expected {expected}."
@@ -270,7 +269,7 @@ def test_G20_milp_in_optimizer():
 def test_G21_gst_calendar_has_events(result):
     """G21: GST calendar has at least one event."""
     assert len(result.gst_calendar.events) > 0, (
-        "No GST events found. Check GST_ANNUAL_DATES in config.py."
+        "No GST events found. Check engine/gst.py."
     )
 
 

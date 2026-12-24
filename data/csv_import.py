@@ -10,6 +10,7 @@
 #   Amount:      "amount" | "invoice_amount" | "value" | "total"
 #   Date:        "date" | "issue_date" | "invoice_date"
 #   Terms:       "terms" | "terms_days" | "days" | "credit_days"
+#   Paid date:   "paid_date" | "payment_date" | "paid_on" (blank = still open)
 #
 # AMOUNT SANITIZATION:
 #   Strips ₹, Rs., Rs, commas (Indian and Western grouping)
@@ -46,6 +47,7 @@ _COL_CLIENT = {"client", "name", "customer", "party", "client_name", "customer_n
 _COL_AMOUNT = {"amount", "invoice_amount", "value", "total", "invoice_value", "amt"}
 _COL_DATE   = {"date", "issue_date", "invoice_date", "inv_date", "invoice date", "issue date"}
 _COL_TERMS  = {"terms", "terms_days", "days", "credit_days", "credit days", "net_days"}
+_COL_PAID   = {"paid_date", "paid date", "payment_date", "payment date", "paid_on", "paid on", "received_date"}
 
 # ── Date format patterns ───────────────────────────────────────────────
 _DATE_FORMATS = [
@@ -111,6 +113,10 @@ def _detect_columns(headers: list[str]) -> dict[str, str]:
         if alias in lower_map:
             mapping["terms"] = lower_map[alias]
             break
+    for alias in _COL_PAID:
+        if alias in lower_map:
+            mapping["paid"] = lower_map[alias]
+            break
 
     return mapping
 
@@ -128,7 +134,7 @@ def parse_csv(
 
     Returns:
         (rows, errors)
-        rows:   List of dicts: {client, amount, issue_date, terms_days}
+        rows:   List of dicts: {client, amount, issue_date, terms_days, paid_date}
                 amount is float (cast from Decimal — ready for Receivable schema)
         errors: List of human-readable error messages for rows that were skipped.
     """
@@ -151,6 +157,8 @@ def parse_csv(
             return [], [f"Cannot decode file: {source}"]
     elif hasattr(source, "read"):
         # File-like object (e.g., Streamlit UploadedFile)
+        # The same object comes back after a button click, already read to the end
+        source.seek(0)
         raw = source.read()
         if isinstance(raw, bytes):
             for encoding in ("utf-8-sig", "latin-1"):
@@ -214,75 +222,22 @@ def parse_csv(
             except (ValueError, TypeError):
                 pass  # use default_terms
 
+        # ── Paid date (optional, blank = still open) ─────────────
+        paid_raw  = (row.get(mapping["paid"]) or "").strip() if "paid" in mapping else ""
+        paid_date = _parse_date(paid_raw) if paid_raw else None
+        if paid_raw and paid_date is None:
+            errors.append(f"Row {row_num} ({client}): invalid paid date '{paid_raw}' — skipped")
+            continue
+        if paid_date and paid_date < issue_date:
+            errors.append(f"Row {row_num} ({client}): paid before the invoice date — skipped")
+            continue
+
         rows.append({
             "client":     client,
             "amount":     float(amount),     # Receivable schema expects float
             "issue_date": issue_date,
             "terms_days": terms,
+            "paid_date":  paid_date,
         })
 
     return rows, errors
-
-
-def import_to_db(
-    session,
-    rows: list[dict],
-    client_contact_map: dict[str, str] | None = None,
-) -> tuple[int, list[str]]:
-    """
-    Insert parsed rows into the database via SQLAlchemy session.
-
-    Args:
-        session:            SQLAlchemy session (from core/db.py get_session)
-        rows:               Output of parse_csv()
-        client_contact_map: Optional {client_name: email} for clients table
-
-    Returns:
-        (inserted_count, errors)
-    """
-    import sqlalchemy as sa
-    from core.config import DEMO_DATE
-
-    errors: list[str] = []
-    inserted = 0
-
-    for row in rows:
-        try:
-            client_name = row["client"]
-
-            # Upsert client
-            existing = session.execute(
-                sa.text("SELECT id FROM clients WHERE name = :name"),
-                {"name": client_name},
-            ).fetchone()
-
-            if existing:
-                client_id = existing[0]
-            else:
-                contact = (client_contact_map or {}).get(client_name, "")
-                result = session.execute(
-                    sa.text("INSERT INTO clients (name, contact) VALUES (:name, :contact)"),
-                    {"name": client_name, "contact": contact},
-                )
-                client_id = result.lastrowid
-
-            # Insert receivable
-            session.execute(
-                sa.text("""
-                    INSERT INTO receivables (client_id, amount, issue_date, terms_days)
-                    VALUES (:client_id, :amount, :issue_date, :terms_days)
-                """),
-                {
-                    "client_id":  client_id,
-                    "amount":     str(row["amount"]),   # TEXT column
-                    "issue_date": row["issue_date"].isoformat(),
-                    "terms_days": row["terms_days"],
-                },
-            )
-            inserted += 1
-
-        except Exception as e:
-            errors.append(f"DB insert failed for {row.get('client', '?')}: {e}")
-
-    session.commit()
-    return inserted, errors

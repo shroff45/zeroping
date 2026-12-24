@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from core.schemas import AnalysisResult
 from core.money import format_inr
+from core.words import RISK
 
 
 def dashboard_fallback(result: AnalysisResult) -> dict:
@@ -45,45 +46,42 @@ def dashboard_fallback(result: AnalysisResult) -> dict:
     # Headline — risk level + most urgent fact
     if apex:
         headline = (
-            f"Cash runway is {liq.runway_days:.0f} days and risk is "
-            f"{liq.risk_level} — {apex.client} has not paid "
+            f"Your cash will last about {liq.runway_days:.0f} days and your risk is "
+            f"{RISK[liq.risk_level].lower()}. {apex.client} has not paid "
             f"{format_inr(apex.invoice_amount)} in "
             f"{apex.days_since_issue} days."
         )
     else:
         headline = (
-            f"Cash runway is {liq.runway_days:.0f} days. "
-            f"Risk level is {liq.risk_level}. "
-            f"Review overdue invoices immediately."
+            f"Your cash will last about {liq.runway_days:.0f} days "
+            f"and your risk is {RISK[liq.risk_level].lower()}."
         )
 
     # Finding 1 — anomaly detail
     if apex:
         finding_1 = (
             f"{apex.client} has not paid {format_inr(apex.invoice_amount)} in "
-            f"{apex.days_overdue} days — "
-            f"t-score {apex.t_score:.2f} exceeds their {apex.t_anomaly:.2f} threshold."
+            f"{apex.days_since_issue} days — {apex.why}."
         )
     else:
         finding_1 = (
-            f"No single anomalous client detected. "
-            f"DSO is {liq.dso_days:.0f} days — "
-            f"review all open invoices for collection priority."
+            f"No customer is unusually late. "
+            f"On average, customers take about {liq.dso_days:.0f} days to pay you."
         )
 
     # Finding 2 — projection / crossover
     if proj.crossover_day is not None:
         finding_2 = (
-            f"If no collections arrive, cash goes negative on "
-            f"Day {proj.crossover_day}. "
-            f"Minimum balance over 90 days is "
-            f"{format_inr(proj.min_balance)} on Day {proj.min_balance_day}."
+            f"If late customers do not pay, your cash runs out on "
+            f"day {proj.crossover_day}. "
+            f"The lowest point in the next 90 days is "
+            f"{format_inr(proj.min_balance)} on day {proj.min_balance_day}."
         )
     else:
         finding_2 = (
-            f"No cash crossover within 90 days under the baseline. "
-            f"Day 30 balance: {format_inr(proj.day30)}. "
-            f"Day 90 balance: {format_inr(proj.day90)}."
+            f"Your cash is expected to last at least 90 days. "
+            f"It should be about {format_inr(proj.day30)} on day 30 "
+            f"and {format_inr(proj.day90)} on day 90."
         )
 
     # Finding 3 — payments situation
@@ -156,11 +154,11 @@ def email_fallback(result: AnalysisResult, client_name: str) -> dict:
             f"payment at the earliest, or share a timeline.\n\n"
             f"Please don't hesitate to reach out if there's "
             f"anything we can clarify.\n\n"
-            f"Warm regards,\nPriya Designs"
+            f"Warm regards,\n{result.snapshot.company_name}"
         ),
 
         "whatsapp": (
-            f"Hi, this is Priya Designs. Our invoice of {amt} "
+            f"Hi, this is {result.snapshot.company_name}. Our invoice of {amt} "
             f"is {apex.days_overdue} days overdue. "
             f"Could you share a payment date? Thank you."
         ),

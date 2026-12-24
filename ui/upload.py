@@ -2,15 +2,14 @@
 # Bank statement upload panel — LedgeAI
 # Owner: Rishil
 #
-# RENDERS: a compact upload panel usable from the sidebar or a dedicated tab.
-# Caller decides where to place it (sidebar OR tab — not both).
+# RENDERS: the bank statement upload panel on the Data page.
 #
 # FLOW:
 #   1. st.file_uploader → accepts PDF
 #   2. parse_bank_statement(pdf_bytes) → summary + errors
 #   3. Show summary to user for confirmation
 #   4. User clicks "Update Ledger" → writes to DB
-#   5. Prompts user to re-Analyse (session_state.result reset)
+#   5. Works everything out again
 #
 # WHY NOT AUTO-UPDATE:
 #   The user must confirm the parsed months before overwriting DB.
@@ -26,22 +25,17 @@ import streamlit as st
 from core.money import format_inr
 from data.bank_statement import parse_bank_statement, update_db_from_statement
 from core.db import get_session
+from ui.refresh import reanalyse
 
 
-def render_upload_panel(location: str = "sidebar") -> None:
-    """
-    Render the bank statement upload panel.
-
-    Args:
-        location: "sidebar" or "tab" — affects heading size.
-    """
-    heading = "#### 🏦 Bank Statement" if location == "sidebar" else "### 🏦 Bank Statement Upload"
-    st.markdown(heading)
+def render_upload_panel() -> None:
+    """Render the bank statement upload panel."""
+    st.markdown("### 🏦 Bank Statement Upload")
 
     uploaded = st.file_uploader(
         "Upload PDF statement",
         type=["pdf"],
-        key=f"bank_pdf_upload_{location}",   # unique: sidebar vs tab
+        key="bank_pdf_upload",
         label_visibility="collapsed",
         help="HDFC, ICICI, Axis Bank — text-based PDF (exported from net banking portal)",
     )
@@ -52,7 +46,7 @@ def render_upload_panel(location: str = "sidebar") -> None:
 
     # ── Parse immediately on upload ───────────────────────────────
     with st.spinner("Parsing statement…"):
-        pdf_bytes = uploaded.read()
+        pdf_bytes = uploaded.getvalue()
         summary, errors = parse_bank_statement(pdf_bytes)
 
     # ── Show any parse errors ─────────────────────────────────────
@@ -113,13 +107,5 @@ def render_upload_panel(location: str = "sidebar") -> None:
             st.error(err)
 
         if not db_errors:
-            st.success(
-                f"✅ Updated {months_ok} months in ledger. "
-                + (f"Cash balance set to {format_inr(closing)}." if cash_ok else "")
-            )
-
-            # Force re-analysis on next click — stale result is now invalid
-            if "result" in st.session_state:
-                st.session_state.result     = None
-                st.session_state.narratives = {}
-            st.info("← Click **Analyse** to refresh the dashboard with your new data.")
+            reanalyse(f"Updated {months_ok} months. "
+                      + (f"Cash in bank is now {format_inr(closing)}." if cash_ok else ""))

@@ -17,7 +17,7 @@
 #     x_i = 0 → schedule or defer
 #
 #   CONSTRAINTS:
-#     C1: Σ(amount_i × x_i) ≤ cash - MIN_CASH_BUFFER  (cash floor)
+#     C1: Σ(amount_i × x_i) ≤ cash - snap.min_buffer  (cash floor)
 #     C2: x_i = 1  for hard non-flexible bills due ≤ HARD_DAYS  (forced payment)
 #
 #   PRIORITY WEIGHTS (for objective):
@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import math
 from datetime import date
+from datetime import date
 from decimal import Decimal
 
 from core.schemas import (
@@ -67,7 +68,8 @@ from core.schemas import (
     PaymentDecision,
     PaymentPlan,
 )
-from core.config import DEMO_DATE, MIN_CASH_BUFFER, OPTIMIZER_HARD_DAYS
+from core.config import OPTIMIZER_HARD_DAYS
+from core.words import days
 from core.money import to_decimal, format_inr
 
 # Anomaly import for blocker identification
@@ -84,7 +86,7 @@ def optimize_payments(
     MILP-based payment scheduler.
 
     Maximize total payment throughput subject to:
-      (C1) cash remains above MIN_CASH_BUFFER after all payments
+      (C1) cash remains above snap.min_buffer after all payments
       (C2) non-flexible bills due in ≤ HARD_DAYS are forced into solution
 
     See module docstring for full MILP formulation.
@@ -101,7 +103,7 @@ def optimize_payments(
 
     # Spendable budget (cash above the non-negotiable buffer)
     cash         = to_decimal(snap.cash_balance)
-    buffer       = to_decimal(MIN_CASH_BUFFER)
+    buffer       = to_decimal(snap.min_buffer)
     spendable    = cash - buffer
 
     payables     = list(snap.payables)
@@ -117,6 +119,7 @@ def optimize_payments(
         spendable   = float(spendable),
         in_crisis   = in_crisis,
         anomalous   = anomalous,
+        as_of       = snap.as_of,
     )
 
     if decisions is None:
@@ -127,6 +130,7 @@ def optimize_payments(
             spendable = float(spendable),
             in_crisis = in_crisis,
             anomalous = anomalous,
+            as_of     = snap.as_of,
         )
 
     return PaymentPlan(
@@ -135,12 +139,12 @@ def optimize_payments(
     )
 
 
-def _priority(payable, in_crisis: bool) -> float:
+def _priority(payable, in_crisis: bool, as_of: date) -> float:
     """
     Priority weight for MILP objective and greedy fallback.
     Higher = more urgent to pay.
     """
-    days_until = (payable.due_date - DEMO_DATE).days
+    days_until = (payable.due_date - as_of).days
 
     if not payable.flexible:
         if days_until <= 0:
@@ -165,6 +169,7 @@ def _solve_milp(
     spendable: float,
     in_crisis: bool,
     anomalous: dict,
+    as_of: date,
 ) -> list[PaymentDecision] | None:
     """
     Solve payment optimization via MILP (HiGHS).
@@ -183,7 +188,7 @@ def _solve_milp(
         from scipy.optimize import milp, LinearConstraint, Bounds
 
         n = len(payables)
-        priorities = [_priority(p, in_crisis) for p in payables]
+        priorities = [_priority(p, in_crisis, as_of) for p in payables]
         amounts    = [float(p.amount) for p in payables]
 
         # Objective: minimize -Σ priority_i × amount_i × x_i
@@ -203,7 +208,7 @@ def _solve_milp(
         # Enforce via bounds: fix x_i lower bound to 1 if forced
         lb_arr = np.zeros(n, dtype=float)
         for i, p in enumerate(payables):
-            days_until = (p.due_date - DEMO_DATE).days
+            days_until = (p.due_date - as_of).days
             if not p.flexible and days_until <= OPTIMIZER_HARD_DAYS:
                 lb_arr[i] = 1.0   # force into solution
 
@@ -225,7 +230,7 @@ def _solve_milp(
         running_cash = cash
 
         # Sort by priority descending to build cash_after sequence
-        order = sorted(range(n), key=lambda i: (_priority(payables[i], in_crisis)), reverse=True)
+        order = sorted(range(n), key=lambda i: (_priority(payables[i], in_crisis, as_of)), reverse=True)
 
         selected  = {i for i in range(n) if x[i] > 0.5}
         scheduled = {i for i in range(n) if i not in selected and not payables[i].flexible}
@@ -234,7 +239,7 @@ def _solve_milp(
         # PAY_NOW first (in priority order, to track cash_after)
         for i in order:
             p = payables[i]
-            days_until = (p.due_date - DEMO_DATE).days
+            days_until = (p.due_date - as_of).days
             if i in selected:
                 running_cash -= p.amount
                 decisions.append(PaymentDecision(
@@ -255,7 +260,7 @@ def _solve_milp(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "SCHEDULED",
-                    reason    = _scheduled_reason(anomalous, p, running_cash),
+                    reason    = _scheduled_reason(anomalous, p, running_cash - (cash - spendable)),
                     cash_after= None,
                 ))
 
@@ -268,7 +273,7 @@ def _solve_milp(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "DEFER",
-                    reason    = "flexible — negotiate extra time, preserve runway",
+                    reason    = "can wait: ask for extra time so your cash lasts longer",
                     cash_after= None,
                 ))
 
@@ -284,6 +289,7 @@ def _greedy_fallback(
     spendable: float,
     in_crisis: bool,
     anomalous: dict,
+    as_of: date,
 ) -> list[PaymentDecision]:
     """
     Greedy fallback when MILP fails.
@@ -299,10 +305,10 @@ def _greedy_fallback(
     running_cash = cash
 
     for _, p in sorted_payables:
-        days_until = (p.due_date - DEMO_DATE).days
+        days_until = (p.due_date - as_of).days
 
         if not p.flexible:
-            can_afford = p.amount <= (running_cash - float(to_decimal(str(MIN_CASH_BUFFER))))
+            can_afford = p.amount <= (running_cash - (cash - spendable))
             if can_afford:
                 running_cash -= p.amount
                 decisions.append(PaymentDecision(
@@ -319,7 +325,7 @@ def _greedy_fallback(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "SCHEDULED",
-                    reason    = _scheduled_reason(anomalous, p, running_cash),
+                    reason    = _scheduled_reason(anomalous, p, running_cash - (cash - spendable)),
                     cash_after= None,
                 ))
         else:
@@ -329,17 +335,17 @@ def _greedy_fallback(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "DEFER",
-                    reason    = "flexible — negotiate extra time, preserve runway",
+                    reason    = "can wait: ask for extra time so your cash lasts longer",
                     cash_after= None,
                 ))
-            elif p.amount <= (running_cash - MIN_CASH_BUFFER):
+            elif p.amount <= (running_cash - (cash - spendable)):
                 running_cash -= p.amount
                 decisions.append(PaymentDecision(
                     payee     = p.payee,
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "PAY_NOW",
-                    reason    = f"affordable — due {p.due_date.strftime('%b %d')}",
+                    reason    = f"you can afford this, due {p.due_date.strftime('%d %b')}",
                     cash_after= round(running_cash, 2),
                 ))
             else:
@@ -348,7 +354,7 @@ def _greedy_fallback(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "DEFER",
-                    reason    = "exceeds spendable cash — defer",
+                    reason    = "more than you can safely spend now, so ask for extra time",
                     cash_after= None,
                 ))
 
@@ -359,19 +365,21 @@ def _greedy_fallback(
 # Engine-written. ≤ 90 chars. No LLM involved.
 
 def _pay_now_reason(days_until: int) -> str:
-    if days_until <= 0:
-        return "overdue — pay immediately"
+    if days_until < 0:
+        return "overdue, pay it now"
+    if days_until == 0:
+        return "due today"
     if days_until <= 2:
-        return f"due in {days_until}d — pay today"
+        return f"due in {days(days_until)}, pay it today"
     if days_until <= 7:
-        return f"due in {days_until}d — pay now"
-    return f"due in {days_until}d — affordable, schedule payment"
+        return f"due in {days(days_until)}, pay it now"
+    return f"due in {days(days_until)}, and you can afford it"
 
 
 def _scheduled_reason(
     anomalous: dict,
     payable,
-    running_cash: float,
+    left_to_spend: float,
 ) -> str:
     """
     Explain why this bill cannot be paid right now.
@@ -382,11 +390,10 @@ def _scheduled_reason(
         blocker_client = next(iter(anomalous))
         blocker = anomalous[blocker_client]
         reason = (
-            f"blocked — collect {blocker_client} "
-            f"{format_inr(blocker.invoice_amount)} first"
+            f"collect {format_inr(blocker.invoice_amount)} from {blocker_client} first"
         )
     else:
-        shortfall = payable.amount - (running_cash - MIN_CASH_BUFFER)
-        reason = f"shortfall {format_inr(shortfall)} — awaiting collections"
+        shortfall = payable.amount - left_to_spend
+        reason = f"{format_inr(shortfall)} short until customers pay"
 
     return reason[:90]

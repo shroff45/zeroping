@@ -6,7 +6,12 @@
 #   df = n - 1  (one per client, NOT global)
 #   t_watch   = scipy.stats.t.ppf(0.85, df)   — dynamic per client
 #   t_anomaly = scipy.stats.t.ppf(0.95, df)   — dynamic per client
-#   t_score   = (days_since_issue - mean) / (std / sqrt(n))
+#   t_score   = (days_since_issue - mean) / (std × sqrt(1 + 1/n))
+#
+# WHY sqrt(1 + 1/n):
+#   We compare ONE new invoice with past payments, so its own normal
+#   variation counts too. std / sqrt(n) only describes how well the
+#   average is known, and flags delays the customer has shown before.
 #
 # WHY t NOT z:
 #   We have n=6 observations per client. At n=6, the t-distribution
@@ -18,6 +23,11 @@
 #   The t-score is computed from current days_since_issue, which is
 #   right-censored: the client MIGHT pay tomorrow. We flag this.
 #   censored=True means t_score understates the true delay.
+#
+# LONG OVERDUE:
+#   Real payment records showed a buyer who took 8 to 206 days on credit.
+#   Their spread is so wide that no delay looks unusual, so an invoice more
+#   than LONG_OVERDUE_DAYS past due is flagged whatever the history says.
 #
 # GATES:
 #   G04: Apex Builders → severity == "ANOMALY"
@@ -33,7 +43,10 @@ import math
 from scipy.stats import t as t_dist
 
 from core.schemas import CompanySnapshot, Anomaly, AnomalyResult
-from core.config import DEMO_DATE, ANOMALY_MIN_HISTORY
+from core.config import ANOMALY_MIN_HISTORY, LONG_OVERDUE_DAYS
+
+# Payment days are whole numbers, so never assume a customer is more regular than this.
+MIN_STD_DAYS = 1.0
 
 
 def detect_anomalies(snap: CompanySnapshot) -> AnomalyResult:
@@ -58,11 +71,12 @@ def detect_anomalies(snap: CompanySnapshot) -> AnomalyResult:
             ]
 
             # Days since invoice was issued (this IS the anomaly metric)
-            days_since = (DEMO_DATE - recv.issue_date).days
+            days_since = (snap.as_of - recv.issue_date).days
 
             # Days overdue for UI urgency (separate from anomaly metric)
-            due = recv.issue_date.days + recv.terms_days if hasattr(recv.issue_date, 'days') else None
-            days_overdue = max(0, (DEMO_DATE - recv.issue_date).days - recv.terms_days)
+            days_overdue = max(0, (snap.as_of - recv.issue_date).days - recv.terms_days)
+
+            long_overdue = days_overdue > LONG_OVERDUE_DAYS
 
             # Censored: invoice still unpaid → t understates delay
             censored = True  # all receivables in snap are open (paid_date=NULL)
@@ -79,7 +93,7 @@ def detect_anomalies(snap: CompanySnapshot) -> AnomalyResult:
                     t_anomaly=0.0,
                     mean_days=float(recv.terms_days),
                     std_days=0.0,
-                    severity="WATCH",
+                    severity="ANOMALY" if long_overdue else "WATCH",
                     censored=censored,
                 ))
                 continue
@@ -92,18 +106,15 @@ def detect_anomalies(snap: CompanySnapshot) -> AnomalyResult:
             variance  = sum((x - mean_days) ** 2 for x in hist) / (n - 1)
             std_days  = math.sqrt(variance)
 
-            if std_days < 1e-9:
-                # All payments identical → any deviation is anomalous
-                t_score = float("inf") if days_since > mean_days else 0.0
-            else:
-                # t-statistic: (observed - mean) / (std / sqrt(n))
-                t_score = (days_since - mean_days) / (std_days / math.sqrt(n))
+            # Prediction t-score for a single new invoice (see header)
+            spread  = max(std_days, MIN_STD_DAYS) * math.sqrt(1 + 1 / n)
+            t_score = (days_since - mean_days) / spread
 
             # Dynamic thresholds for this client's sample size
             t_watch_thresh   = t_dist.ppf(0.85, df)   # 85th percentile
             t_anomaly_thresh = t_dist.ppf(0.95, df)   # 95th percentile
 
-            if t_score >= t_anomaly_thresh:
+            if t_score >= t_anomaly_thresh or long_overdue:
                 severity = "ANOMALY"
             elif t_score >= t_watch_thresh:
                 severity = "WATCH"

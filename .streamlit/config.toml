@@ -1,14 +1,21 @@
 [theme]
-base = "dark"
-backgroundColor = "#0F172A"
-secondaryBackgroundColor = "#1E293B"
-textColor = "#E2E8F0"
-primaryColor = "#38BDF8"
-font = "sans serif"
+base = "light"
+backgroundColor = "#F8F4EF"
+secondaryBackgroundColor = "#F1E9E1"
+textColor = "#27362D"
+primaryColor = "#27402F"
+borderColor = "#DDD0C4"
+linkColor = "#8A4A28"
+font = "Jost, Segoe UI, system-ui, sans-serif"
+headingFont = "Playfair Display, Georgia, serif"
 
 [server]
 headless = true
 port = 8501
+enableStaticServing = true
+
+[client]
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false

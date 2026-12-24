@@ -15,8 +15,8 @@ SCENARIO: Priya Designs, Bengaluru.
              + Sharma Timber (₹35k, Jul 28) + GST (₹28k, Aug 20)
 
 GATES TARGETED:
-  G01: risk_level == CRITICAL
-  G02: risk_score < 25
+  G01: risk_level == CRITICAL (runway under 15 days)
+  G02: 25 <= risk_score < 50
   G03: runway_days in [11, 12]  (67000 / 5500_daily_burn ≈ 12.2)
   G04: Apex ANOMALY
   G05: Apex t_score > t_anomaly threshold
@@ -41,8 +41,11 @@ FINAL CASH BALANCE: 117000.0 (tuned for G14/G15 gate compliance)
 """
 
 import sqlite3
+import sys
 from pathlib import Path
 from datetime import date, timedelta
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # run as a script
 
 DEMO_DATE = date(2026, 7, 18)
 DB_PATH   = Path("data/ledgeai.db")
@@ -62,7 +65,21 @@ def seed() -> None:
     conn.executescript("""
         CREATE TABLE company (
             id           INTEGER PRIMARY KEY CHECK(id=1),
-            cash_balance TEXT    NOT NULL
+            cash_balance TEXT    NOT NULL,
+            name          TEXT,
+            as_of_date    TEXT,             -- fixed date for the demo; NULL = today
+            monthly_costs TEXT,
+            udyam_number  TEXT,
+            udyam_date    TEXT,
+            size          TEXT,
+            activity      TEXT,
+            min_buffer    TEXT              -- NULL = the default in core/config.py
+        );
+        CREATE TABLE recurring_outflows (
+            id           INTEGER PRIMARY KEY,
+            name         TEXT    NOT NULL,
+            amount       TEXT    NOT NULL,
+            day_of_month INTEGER NOT NULL CHECK(day_of_month BETWEEN 1 AND 31)
         );
         CREATE TABLE clients (
             id      INTEGER PRIMARY KEY,
@@ -84,7 +101,8 @@ def seed() -> None:
             due_date TEXT    NOT NULL,
             category TEXT    NOT NULL
                      CHECK(category IN ('rent','salary','vendor','utility','tax')),
-            flexible INTEGER NOT NULL DEFAULT 0
+            flexible INTEGER NOT NULL DEFAULT 0,
+            paid_date TEXT
         );
         CREATE TABLE payment_history (
             id         INTEGER PRIMARY KEY,
@@ -93,9 +111,13 @@ def seed() -> None:
         );
         CREATE TABLE monthly_history (
             month    TEXT PRIMARY KEY,
-            net_flow TEXT NOT NULL
+            net_flow TEXT NOT NULL,
+            money_in TEXT
         );
     """)
+
+    from core.db import CASE_TABLES
+    conn.executescript(CASE_TABLES)
 
     # ── Company ───────────────────────────────────────────────────────
     # Cash balance tuned: ₹1,17,000
@@ -104,7 +126,16 @@ def seed() -> None:
     #   Cash after rent = 117000 - 45000 = 72000 → G15 value = 72000
     #   Salary (120000) > 72000 remaining → SCHEDULED → G16 ✓
     #   Sharma Timber (flexible, 35000) → DEFER (HIGH/CRITICAL) → G17 ✓
-    conn.execute("INSERT INTO company VALUES (1, '117000.0')")
+    # Monthly costs: rent 45,000 + salaries 1,20,000 + broadband 4,500
+    conn.execute(
+        "INSERT INTO company (id, cash_balance, name, as_of_date, monthly_costs, "
+        "udyam_number, udyam_date, size, activity) VALUES (1, '117000.0', 'Priya Designs', ?, '169500.0', "
+        # Clearly made up: no real registration looks like this
+        "'UDYAM-XX-00-0000000', '2024-04-01', 'micro', 'services')",
+        (DEMO_DATE.isoformat(),),
+    )
+    # Rent and salaries are one-off payables below. Never list a cost in both places.
+    conn.execute("INSERT INTO recurring_outflows VALUES (1, 'Broadband', '4500.0', 25)")
 
     # ── Clients ───────────────────────────────────────────────────────
     conn.execute("INSERT INTO clients VALUES (1,'Apex Builders','apex@example.com')")
@@ -128,22 +159,22 @@ def seed() -> None:
     # ── Payables ──────────────────────────────────────────────────────
     # Prestige Properties — RENT — non-flexible — G14: PAY_NOW target
     conn.execute(
-        "INSERT INTO payables VALUES (1,'Prestige Properties','45000.0',?,'rent',0)",
+        "INSERT INTO payables VALUES (1,'Prestige Properties','45000.0',?,'rent',0,NULL)",
         ("2026-07-20",)
     )
     # Staff Salaries — non-flexible — G16: SCHEDULED target
     conn.execute(
-        "INSERT INTO payables VALUES (2,'Staff Salaries','120000.0',?,'salary',0)",
+        "INSERT INTO payables VALUES (2,'Staff Salaries','120000.0',?,'salary',0,NULL)",
         ("2026-07-31",)
     )
     # Sharma Timber — flexible vendor — G17: DEFER target
     conn.execute(
-        "INSERT INTO payables VALUES (3,'Sharma Timber','35000.0',?,'vendor',1)",
+        "INSERT INTO payables VALUES (3,'Sharma Timber','35000.0',?,'vendor',1,NULL)",
         ("2026-07-28",)
     )
     # GST — non-flexible tax obligation — far enough out (Aug 20)
     conn.execute(
-        "INSERT INTO payables VALUES (4,'GST Q1 FY27','28000.0',?,'tax',0)",
+        "INSERT INTO payables VALUES (4,'GST July 2026','28000.0',?,'tax',0,NULL)",
         ("2026-08-20",)
     )
 
@@ -181,9 +212,11 @@ def seed() -> None:
         ("2026-05", "-5000.0"),
         ("2026-06", "-12000.0"),
     ]
+    # Money in = net flow + the 1,69,500 of monthly costs
     for month, net in monthly:
         conn.execute(
-            "INSERT INTO monthly_history VALUES (?,?)", (month, net)
+            "INSERT INTO monthly_history VALUES (?,?,?)",
+            (month, net, str(float(net) + 169500))
         )
 
     conn.commit()

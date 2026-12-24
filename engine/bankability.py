@@ -58,41 +58,37 @@ def bankability_score(
         if liq.runway_days < BANKABILITY_MIN_RUNWAY_DAYS:
             score -= 30
             blockers.append(
-                f"Runway {liq.runway_days:.0f}d < {BANKABILITY_MIN_RUNWAY_DAYS}d minimum "
-                f"— lenders require ≥{BANKABILITY_MIN_RUNWAY_DAYS} days of operating headroom"
+                f"Your cash lasts {liq.runway_days:.0f} days. Aim for at least {BANKABILITY_MIN_RUNWAY_DAYS}."
             )
 
         # ── Deduction 2: DSO too high (30 pts max) ────────────────
         if liq.dso_days > BANKABILITY_MAX_DSO_DAYS:
             score -= 20
             blockers.append(
-                f"DSO {liq.dso_days:.0f}d > {BANKABILITY_MAX_DSO_DAYS}d maximum "
-                f"— slow collections signal collection risk to lenders"
+                f"Customers take about {liq.dso_days:.0f} days to pay. Aim for {BANKABILITY_MAX_DSO_DAYS} or fewer."
             )
 
         # ── Deduction 3: Quick ratio too low (20 pts max) ─────────
         if liq.quick_ratio < BANKABILITY_MIN_QUICK_RATIO:
             score -= 20
             blockers.append(
-                f"Quick ratio {liq.quick_ratio:.2f} < {BANKABILITY_MIN_QUICK_RATIO} minimum "
-                f"— current liabilities exceed liquid assets"
+                f"For every ₹1 of bills you have ₹{liq.quick_ratio:.2f} in cash and money owed to you. "
+                f"Aim for at least ₹{BANKABILITY_MIN_QUICK_RATIO:.2f}."
             )
 
         # ── Deduction 4: Negative CCC (structural gap) ────────────
         if liq.ccc_days > BANKABILITY_MAX_CCC_DAYS:
             score -= 15
             blockers.append(
-                f"CCC {liq.ccc_days:.0f}d — cash is tied up for too long "
-                f"(collect faster or extend payable terms)"
+                f"Your cash is tied up for about {liq.ccc_days:.0f} days. Collect faster, or ask suppliers for more time."
             )
 
-        # ── Deduction 5: No Udyam registration (assumed for demo) ─
-        # In production: read from snap.company_meta.udyam_registered
-        # For demo: assume not registered (adds pressure, realistic)
-        score -= 10
-        blockers.append(
-            "No Udyam registration detected — required for CGTMSE and priority sector lending"
-        )
+        # ── Deduction 5: No Udyam registration on record ─
+        if not snap.udyam_number:
+            score -= 10
+            blockers.append(
+                "No Udyam registration is recorded. Add it under Business details if you have one."
+            )
 
         score = max(0, score)
 
@@ -146,7 +142,7 @@ def bankability_score(
             grade="F",
             mudra_tier="Not eligible",
             eligible_schemes=(),
-            blockers=("Bankability engine failed — review data quality",),
+            blockers=("This could not be worked out from your records.",),
             ccc_days=0.0,
             dso_days=0.0,
             dpo_days=0.0,

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from core.schemas import AnalysisResult
 from core.money import format_inr
+from core.words import RISK
 
 
 # ─────────────────────────────────────────────────────────────
@@ -85,11 +86,10 @@ def dashboard_messages(result: AnalysisResult) -> list[dict]:
         apex_block = (
             f"{apex.client}: "
             f"{format_inr(apex.invoice_amount)}, "
-            f"{apex.days_overdue} days overdue, "
-            f"t-score {apex.t_score:.1f} (threshold {apex.t_anomaly:.2f})"
+            f"{apex.days_overdue} days overdue; {apex.why}"
         )
     else:
-        apex_block = "No anomalous client detected."
+        apex_block = "None."
 
     if scheduled:
         scheduled_block = (
@@ -108,12 +108,12 @@ def dashboard_messages(result: AnalysisResult) -> list[dict]:
     )
 
     user = (
-        f"Risk level: {risk_level} ({risk_score}/100)\n"
-        f"Runway: {runway_days} days\n"
-        f"Crossover: {crossover}\n"
-        f"Minimum balance: {min_balance} on day {min_balance_day}\n\n"
-        f"Anomaly detail: {apex_block}\n"
-        f"Payment constraint: {scheduled_block}\n\n"
+        f"Risk: {RISK[risk_level].lower()} ({risk_score}/100, higher is safer)\n"
+        f"Cash will last: {runway_days} days\n"
+        f"Cash runs out: {crossover}\n"
+        f"Lowest balance: {min_balance} on day {min_balance_day}\n\n"
+        f"Unusually late customer: {apex_block}\n"
+        f"Bill that cannot be paid: {scheduled_block}\n\n"
         "Write:\n"
         "- headline\n"
         "- finding_1\n"
@@ -121,57 +121,6 @@ def dashboard_messages(result: AnalysisResult) -> list[dict]:
         "- finding_3\n"
         "- action\n"
         "Each 2–3 sentences maximum."
-    )
-
-    return [
-        {"role": "system", "content": system},
-        {"role": "user",   "content": user},
-    ]
-
-
-# ─────────────────────────────────────────────────────────────
-# EMAIL PROMPT
-# ─────────────────────────────────────────────────────────────
-
-def email_messages(result: AnalysisResult, client_name: str) -> list[dict]:
-    """
-    Build messages for collection email generation.
-    """
-
-    apex = next(
-        (a for a in result.anomalies.anomalies
-         if a.client == client_name),
-        None,
-    )
-
-    if not apex:
-        return []
-
-    amount_str     = format_inr(apex.invoice_amount)
-    amount_prompt  = format_inr(apex.invoice_amount, symbol="Rs. ")
-    days_since     = str(apex.days_since_issue)
-    days_overdue   = str(apex.days_overdue)
-    mean_days      = f"{apex.mean_days:.0f}"
-
-    system = (
-        "You are drafting a professional collection email "
-        "for an Indian design studio owner.\n"
-        "Firm but respectful tone.\n"
-        "Copy all amounts exactly as given.\n"
-        "Return JSON only.\n"
-    )
-
-    user = (
-        f"Client: {client_name}\n"
-        f"Invoice amount: {amount_str}\n"
-        f"Days since issue: {days_since}\n"
-        f"Days overdue: {days_overdue}\n"
-        f"Historical average payment: {mean_days} days\n\n"
-        "Generate:\n"
-        "- subject\n"
-        "- body\n"
-        "- whatsapp\n"
-        "WhatsApp must be under 60 words."
     )
 
     return [

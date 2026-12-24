@@ -16,7 +16,24 @@ from core.schemas import (
     CompanySnapshot,
     WhatIfResult,
 )
-from core.money import to_decimal
+from core.money import format_inr, to_decimal
+
+
+def _after_payment(snap: CompanySnapshot, client_name: str) -> CompanySnapshot:
+    """The same business once this customer has paid everything they owe."""
+    paid = float(sum(to_decimal(r.amount) for r in snap.receivables if r.client == client_name))
+    return snap.model_copy(update={
+        "cash_balance": snap.cash_balance + paid,
+        "receivables":  tuple(r for r in snap.receivables if r.client != client_name),
+    })
+
+
+def balance_if_paid(snap: CompanySnapshot, client_name: str) -> tuple[float, ...]:
+    """The 90-day expected balance if this customer pays today, for the dashboard's dotted line."""
+    from engine.anomaly import detect_anomalies
+    from engine.projector import project_cashflow
+    new_snap = _after_payment(snap, client_name)
+    return project_cashflow(new_snap, detect_anomalies(new_snap)).daily_expected
 
 
 def what_if_scenario(
@@ -47,25 +64,13 @@ def what_if_scenario(
             delta_cash=0.0,
             new_crossover_day=None,
             new_risk_level="CRITICAL",
+            new_runway_days=0.0,
             payments_unlocked=(),
         )
 
-    recv  = matching[0]
-    delta = recv.amount
-
-    # Modified snapshot: remove receivable, add cash
-    new_cash        = snap.cash_balance + delta
-    new_receivables = tuple(r for r in snap.receivables if r.client != client_name)
-
-    # Reconstruct frozen snapshot using model_dump() to prevent Streamlit hot-reload ValidationError
-    new_snap = CompanySnapshot(
-        as_of=snap.as_of,
-        cash_balance=float(new_cash),
-        receivables=tuple(r.model_dump() for r in new_receivables),
-        payables=tuple(p.model_dump() for p in snap.payables),
-        payment_history=tuple(h.model_dump() for h in snap.payment_history),
-        monthly_history=tuple(m.model_dump() for m in snap.monthly_history),
-    )
+    # The customer settles everything they owe
+    delta = float(sum(to_decimal(r.amount) for r in matching))
+    new_snap = _after_payment(snap, client_name)
 
     # Re-run affected engines on modified snapshot
     from engine.anomaly import detect_anomalies
@@ -86,14 +91,10 @@ def what_if_scenario(
     )
 
     return WhatIfResult(
-        scenario_label=f"If {client_name} pays {format_inr_simple(recv.amount)} today",
-        delta_cash=float(delta),
+        scenario_label=f"If {client_name} pays {format_inr(delta)} today",
+        delta_cash=delta,
         new_crossover_day=new_proj.crossover_day,
         new_risk_level=new_liq.risk_level,
+        new_runway_days=new_liq.runway_days,
         payments_unlocked=payments_unlocked,
     )
-
-
-def format_inr_simple(amount: float) -> str:
-    """Minimal inline formatter to avoid circular import from core.money."""
-    return f"₹{amount:,.0f}"

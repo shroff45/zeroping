@@ -1,62 +1,91 @@
 # llm/agentic_backend.py
-# B13.6 — Multi-turn agentic loop with MCP tool-use
-# Owner: Sai
-# Deps: llm/backend.py, mcp/server.py, mcp/executor.py, llm/grounding.py
+# Answers the owner's questions with the local model and the ledger tools.
 #
-# ARCHITECTURE:
-#   1. User NL query arrives (from "Ask Gemma" sidebar input)
-#   2. System prompt + tool definitions + engine summary sent to Gemma
-#   3. Gemma responds with either:
-#      a. A tool_call JSON (Ollama tool-use format)
-#      b. A plain text answer (no tool needed)
-#   4. If tool_call: executor runs the tool, result injected into context
-#   5. Gemma synthesizes final response from tool result
-#   6. Grounding firewall runs on final response
-#   7. Return grounded response or fallback template
+# HOW IT WORKS:
+#   1. The question and the tool list go to the model.
+#   2. While the model asks for tools, run them and give back the results,
+#      for at most MAX_TOOL_ROUNDS rounds. The same call is never run twice.
+#   3. The model writes the answer.
+#   4. Every number must come from the engines or a tool result (is_grounded),
+#      and no customer may be given another customer's amount (check_answer).
 #
-# FALLBACK CHAIN:
-#   If Ollama offline:       → static_answer (from engine data, no LLM)
-#   If tool_call fails:      → static_answer
-#   If grounding fails:      → static_answer
-#   static_answer never leaves the user without information.
-#
-# MULTI-TURN LIMIT: 2 turns maximum (query → tool → response).
-#   Prevents infinite loops during demo.
-#
-# SIDEBAR DISPLAY (G31):
-#   Returns tool_call_log for display in sidebar:
-#   [{"tool": "get_liquidity_score", "result": {...}}]
+# If the model is offline or an answer fails a check, the owner gets fixed
+# wording built from the engine numbers instead. ask() also returns the list of
+# tool calls, which the Settings page shows.
 
 from __future__ import annotations
 
 import json
+import re
+from collections import defaultdict
 from typing import Any
 
+import requests
+
+from core.config import OLLAMA_TIMEOUT
+from core.money import d_sum, format_inr
 from core.schemas import AnalysisResult
-from core.money import format_inr
+from core.words import RISK
 from llm.backend import OllamaBackend
-from llm.grounding import build_allowlist, is_grounded
-from mcp.server import TOOL_DEFINITIONS
+from llm.grounding import build_allowlist, extract_numbers, is_grounded
 from mcp.executor import MCPToolExecutor
+from mcp.server import TOOL_DEFINITIONS
 
+MAX_TOOL_ROUNDS = 4
 
-# ── System prompt for agentic mode ────────────────────────────────────
 _SYSTEM_AGENTIC = """\
 You are LedgeAI, an AI financial copilot for Indian MSEs.
 You have access to tools that retrieve pre-computed financial analysis.
 
 RULES:
 1. Use a tool when the user asks a factual question about their finances.
+   Use more than one tool if the question needs it. Never repeat a call.
 2. Copy all ₹ amounts and numbers EXACTLY from the tool result.
 3. Do NOT compute, estimate, or invent any number.
 4. Answer in plain English. No jargon. 2-4 sentences maximum.
 5. If you cannot answer from the tool result, say so honestly.
 """
 
+_NUDGE = "Yes. Do not ask me anything else. Use the tools now, then answer my first question."
+
+# Too common in questions or business names to identify a customer on their own.
+_COMMON_WORDS = frozenset("""
+    a about account all am an and any are bank bill bills builders business buyer can cash client
+    clients co company credit customer customers day days do does enterprise enterprises first for
+    from get good has have how i in india industries interiors invoice invoices is it late limited
+    llp loan ltd me money month more most much my new no not of on or our out overdue owe owes pay
+    paid payment payments pvt private risk runway sales service services shop shri should sri store
+    stores supplies the they this to today trader traders we week what when which who will with you
+""".split())
+
+
+def _words(text: str) -> list[str]:
+    # Split on punctuation, not \W: Hindi vowel signs count as \W and would cut names up.
+    return [w for w in re.split(r"[\s.,;:!?&/()\"'’‘“”-]+", text.casefold()) if w]
+
+
+def find_clients(text: str, clients: list[str]) -> list[str]:
+    """Customers named in the text, by full name or by a word only one customer has."""
+    said = _words(text)
+    names = {c: _words(c) for c in clients}
+
+    def contains(outer: list[str], inner: list[str]) -> bool:
+        return any(outer[i:i + len(inner)] == inner for i in range(len(outer) - len(inner) + 1))
+
+    full = [c for c, w in names.items() if w and contains(said, w)]
+    # "Apex Builders" also contains a customer called "Apex": keep the longer name.
+    full = [c for c in full if not any(
+        o != c and len(names[o]) > len(names[c]) and contains(names[o], names[c]) for o in full)]
+    if full:
+        return full
+    spoken = {w for w in said if len(w) > 2 and w not in _COMMON_WORDS}
+    unique = [w for w in spoken if sum(w in n for n in names.values()) == 1]
+    return [c for c, n in names.items() if any(w in n for w in unique)]
+
 
 class AgenticBackend:
     """
-    Multi-turn agentic loop for the "Ask Gemma" feature.
+    The "Ask Gemma" question box.
 
     Args:
         llm:    OllamaBackend instance (shared with main app)
@@ -68,193 +97,227 @@ class AgenticBackend:
         self.result   = result
         self.executor = MCPToolExecutor(result)
         self._allowed = build_allowlist(result)
+        snap = result.snapshot
+        self._owing   = list(dict.fromkeys(r.client for r in snap.receivables))
+        self._clients = list(dict.fromkeys(self._owing + [p.client for p in snap.payment_history]))
 
-    def ask(
-        self,
-        query: str,
-        bypass_tools: bool = False,
-    ) -> tuple[str, list[dict]]:
+    def ask(self, query: str, bypass_tools: bool = False) -> tuple[str, list[dict]]:
         """
-        Ask a natural language question. Returns (answer, tool_call_log).
+        Ask a question in plain words. Returns (answer, tool_call_log).
 
-        answer:        Grounded natural language response.
-        tool_call_log: List of {"tool": str, "params": dict, "result": dict}
-                       for sidebar display (G31).
-
-        Falls back to static_answer if LLM unavailable or grounding fails.
+        tool_call_log: list of {"tool": str, "params": dict, "result": dict}.
         """
-        tool_call_log: list[dict] = []
-
+        log: list[dict] = []
         if not self.llm.health():
-            return self._static_answer(query), tool_call_log
+            return self._static_answer(query), log
 
-        # ── Turn 1: query + tools ──────────────────────────────────
-        messages = [
+        messages: list[dict] = [
             {"role": "system", "content": _SYSTEM_AGENTIC},
             {"role": "user",   "content": query},
         ]
+        answer: str | None = None
+        seen: set[str] = set()
+        nudged = False
 
-        raw = self._call_with_tools(messages)
-
-        if raw is None:
-            return self._static_answer(query), tool_call_log
-
-        # ── Check if Gemma wants to use a tool ────────────────────
-        tool_name, tool_params = self._parse_tool_call(raw)
-
-        if tool_name and not bypass_tools:
-            # Execute the tool
-            tool_result = self.executor.execute(tool_name, tool_params)
-            tool_call_log.append({
-                "tool":   tool_name,
-                "params": tool_params,
-                "result": tool_result,
-            })
-
-            # ── Turn 2: inject tool result + get final response ───
-            tool_result_str = json.dumps(tool_result, indent=2, default=str)
-            messages.append({"role": "assistant", "content": raw})
+        # One extra turn without tools, so the model has to answer with what it has.
+        for turn in range(MAX_TOOL_ROUNDS + 1):
+            use_tools = turn < MAX_TOOL_ROUNDS and not bypass_tools
+            reply = self._chat(messages, use_tools)
+            if reply is None:
+                break
+            calls = self._parse_tool_calls(reply)
+            if not calls:
+                answer = (reply.get("content") or "").strip() or None
+                if not answer or log or not use_tools or _numbers_in(answer):
+                    break
+                # No lookup and no figures: it is dodging the question. Push it once.
+                if nudged:
+                    answer = None
+                    break
+                nudged = True
+                messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": _NUDGE}]
+                answer = None
+                continue
+            if not use_tools:
+                break
             messages.append({
-                "role": "tool",
-                "content": (
-                    f"Tool result from {tool_name}:\n{tool_result_str}\n\n"
-                    "Now answer the user's question using only these numbers."
-                ),
+                "role": "assistant", "content": "",
+                "tool_calls": [{"function": {"name": n, "arguments": a}} for n, a in calls],
             })
-
-            final_raw = self.llm.generate(messages)
-            if final_raw is None:
-                # Synthesize from tool result without LLM
-                return self._tool_result_to_prose(tool_name, tool_result), tool_call_log
-
-            # Grounding check on final response
-            ok, violations = is_grounded(final_raw, self._allowed)
-            if ok:
-                return final_raw.strip(), tool_call_log
-            else:
-                # Fallback: prose from tool result (grounded by construction)
-                return self._tool_result_to_prose(tool_name, tool_result), tool_call_log
-
-        else:
-            # Direct answer (no tool call needed)
-            ok, _ = is_grounded(raw, self._allowed)
-            if ok:
-                return raw.strip(), tool_call_log
-            return self._static_answer(query), tool_call_log
-
-    def _call_with_tools(self, messages: list[dict]) -> str | None:
-        """
-        Call Ollama with tool definitions. Returns raw content string.
-        Tries tool-use format first; falls back to plain chat if tools
-        field is rejected by the Ollama version.
-        """
-        try:
-            payload = {
-                "model":    self.llm.model,
-                "messages": messages,
-                "tools":    TOOL_DEFINITIONS,
-                "stream":   False,
-                "think":    False,
-                "options":  {"temperature": 0.1, "num_predict": 256},
-            }
-            import requests
-            r = requests.post(
-                f"{self.llm.host}/api/chat",
-                json=payload,
-                timeout=self.llm._timeout if hasattr(self.llm, '_timeout') else 45,
-            )
-            r.raise_for_status()
-            data = r.json()
-
-            # Check for tool_call in message
-            message = data.get("message", {})
-
-            # Ollama tool-use: tool_calls array in message
-            tool_calls = message.get("tool_calls", [])
-            if tool_calls:
-                tc = tool_calls[0]
-                fn = tc.get("function", {})
-                # Pack tool call info into content string for parsing
-                return json.dumps({
-                    "_tool_call": True,
-                    "name":       fn.get("name"),
-                    "arguments":  fn.get("arguments", {}),
+            for name, params in calls:
+                key = json.dumps([name, params], sort_keys=True, default=str)
+                if key in seen:
+                    outcome = {"error": "You already made this call. Use the earlier result and answer."}
+                else:
+                    seen.add(key)
+                    outcome = self._run_tool(name, params)
+                    log.append({"tool": name, "params": params, "result": outcome})
+                messages.append({
+                    "role": "tool", "tool_name": name,
+                    "content": json.dumps(outcome, ensure_ascii=False, default=str),
                 })
 
-            content = message.get("content", "")
-            return content.strip() if content else None
+        if answer and self._is_safe(answer, log):
+            return answer, log
+        return self._fallback(query, log), log
 
+    # ── Talking to the model ──────────────────────────────────────────
+
+    def _chat(self, messages: list[dict], use_tools: bool) -> dict | None:
+        """One model turn. Returns the reply message, or None if there was no reply."""
+        payload: dict[str, Any] = {
+            "model":    self.llm.model,
+            "messages": messages,
+            "stream":   False,
+            "think":    False,
+            "options":  {"temperature": 0.1, "num_predict": 512},
+        }
+        if use_tools:
+            payload["tools"] = TOOL_DEFINITIONS
+        try:
+            r = requests.post(f"{self.llm.host}/api/chat", json=payload,
+                              timeout=getattr(self.llm, "timeout", OLLAMA_TIMEOUT))
+            r.raise_for_status()
+            message = r.json().get("message")
+            return message if isinstance(message, dict) else None
+        except requests.HTTPError:
+            # Some models refuse the "tools" field. Ask again without it.
+            content = self.llm.generate(messages) if use_tools else None
+            return {"content": content} if content else None
         except Exception:
-            # Fallback: plain chat without tools
-            return self.llm.generate(messages)
+            return None
 
-    def _parse_tool_call(self, raw: str) -> tuple[str | None, dict]:
-        """
-        Parse tool call from Gemma's response.
-        Handles:
-          1. Ollama native tool-use (JSON with _tool_call flag)
-          2. JSON-in-text pattern: {"tool": "...", "params": {...}}
-        Returns (tool_name, params) or (None, {}).
-        """
-        # Pattern 1: native tool-use (from _call_with_tools)
-        try:
-            data = json.loads(raw)
-            if data.get("_tool_call"):
-                name = data.get("name")
-                args = data.get("arguments", {})
-                if isinstance(args, str):
+    @staticmethod
+    def _parse_tool_calls(reply: dict) -> list[tuple[str, dict]]:
+        """Tool calls in Ollama's format, or written as {"tool": ..., "params": ...} in the text."""
+        found = [
+            (fn.get("name"), fn.get("arguments"))
+            for fn in ((c.get("function") or {}) for c in reply.get("tool_calls") or [])
+        ]
+        if not found:
+            try:
+                data = json.loads(reply.get("content") or "")
+            except json.JSONDecodeError:
+                return []
+            if not isinstance(data, dict) or "tool" not in data:
+                return []
+            found = [(data["tool"], data.get("params"))]
+
+        calls = []
+        for name, args in found:
+            if isinstance(args, str):
+                try:
                     args = json.loads(args)
-                return name, args
-        except (json.JSONDecodeError, AttributeError):
-            pass
+                except json.JSONDecodeError:
+                    args = {}
+            calls.append((str(name), args if isinstance(args, dict) else {}))
+        return calls
 
-        # Pattern 2: JSON-in-prompt fallback
+    def _run_tool(self, name: str, params: dict) -> dict:
+        """Run one tool. The tools need the exact ledger name, so "apex" is looked up first."""
+        if "client_name" in params:
+            asked = str(params["client_name"])
+            match = find_clients(asked, self._owing)
+            if len(match) != 1:
+                return {"error": f"No single customer matches '{asked}'.", "customers_who_owe": self._owing}
+            params = {**params, "client_name": match[0]}
+        return self.executor.execute(name, params)
+
+    # ── Checking the answer ───────────────────────────────────────────
+
+    def _is_safe(self, answer: str, log: list[dict]) -> bool:
+        allowed = set(self._allowed)
+        for call in log:
+            # Errors repeat what the model typed, so their numbers prove nothing.
+            if "error" not in call["result"]:
+                allowed |= _numbers_in(call["result"])
+        if not is_grounded(answer, allowed)[0]:
+            return False
         try:
-            data = json.loads(raw)
-            if "tool" in data:
-                return data["tool"], data.get("params", {})
-        except (json.JSONDecodeError, AttributeError):
-            pass
+            from llm.message_check import check_answer, wrong_days_late
+            overdue = {a.days_overdue for a in self.result.anomalies.anomalies}
+            return not (check_answer(answer, self._amounts_by_client()) or wrong_days_late(answer, overdue))
+        except Exception:
+            return False        # an answer that cannot be checked is not shown
 
-        return None, {}
+    def _amounts_by_client(self) -> dict[str, set[float]]:
+        amounts: dict[str, list[float]] = defaultdict(list)
+        for r in self.result.snapshot.receivables:
+            amounts[r.client].append(r.amount)
+        # The total is theirs too: the what-if tool reports it.
+        return {c: {*a, float(d_sum(a))} for c, a in amounts.items()}
 
-    def _tool_result_to_prose(self, tool_name: str, result: dict) -> str:
+    # ── Fixed wording ─────────────────────────────────────────────────
+
+    def _fallback(self, query: str, log: list[dict]) -> str:
+        named = find_clients(query, self._clients)
+        parts = []
+        for call in log:
+            about = find_clients(str(call["params"].get("client_name", "")), self._owing)
+            wrong_customer = named and about and not set(about) & set(named)
+            if "error" not in call["result"] and not wrong_customer:
+                parts.append(self._tool_result_to_prose(call["tool"], call["result"], named))
+        if not parts:
+            return self._static_answer(query)
+        # The model may have looked up something else, so always cover who was asked about.
+        parts += [self._client_answer(c) for c in named if not any(c in p for p in parts)]
+        return " ".join(dict.fromkeys(parts))
+
+    def _client_answer(self, client: str) -> str:
+        """What one customer owes, straight from the ledger."""
+        snap  = self.result.snapshot
+        owing = [r for r in snap.receivables if r.client == client]
+        if not owing:
+            return f"{client} has no unpaid invoices."
+        total  = format_inr(float(d_sum(r.amount for r in owing)))
+        oldest = min(owing, key=lambda r: r.issue_date)
+        age    = (snap.as_of - oldest.issue_date).days
+        late   = max((snap.as_of - r.issue_date).days - r.terms_days for r in owing)
+        when   = f"{late} days overdue" if late > 0 else "not overdue yet"
+        if len(owing) == 1:
+            return f"{client} has not paid {total} in {age} days. It is {when}."
+        state = f"The latest payment is {when}" if late > 0 else "None are overdue yet"
+        return f"{client} owes {total} on {len(owing)} invoices. The oldest is {age} days old. {state}."
+
+    def _tool_result_to_prose(self, tool_name: str, result: dict, named: list[str] | None = None) -> str:
         """
         Synthesize a plain-English answer from a tool result.
         No LLM involved — engine numbers only.
-        Called when grounding fails or LLM is unavailable.
+        Called when a check fails or the model gave no answer.
+        named: customers in the question, so the answer is about them.
         """
         if "error" in result:
             return f"Tool error: {result['error']}"
 
         if tool_name == "get_liquidity_score":
             return (
-                f"Risk level is {result['risk_level']} with score {result['risk_score']}/100. "
-                f"Cash runway is {result['runway_days']:.0f} days. "
-                f"DSO is {result['dso_days']:.0f} days, CCC is {result['ccc_days']:.0f} days."
+                f"Your cash will last about {result['runway_days']:.0f} days. "
+                f"Your risk level is {RISK[result['risk_level']].lower()} ({result['risk_score']}/100, higher is safer). "
+                f"Customers take about {result['dso_days']:.0f} days to pay you."
             )
 
         if tool_name == "get_anomalous_invoices":
+            if named:
+                return " ".join(self._client_answer(c) for c in named)
             invoices = result.get("invoices", [])
             anomalous = [i for i in invoices if i["severity"] == "ANOMALY"]
             if not anomalous:
-                return "No anomalous invoices detected. All AR is within normal payment patterns."
-            apex = anomalous[0]
+                return "No customer is unusually late."
+            top = anomalous[0]
             return (
-                f"{apex['client']} has not paid {apex['amount_fmt']} "
-                f"in {apex['days_since_issue']} days — "
-                f"t-score {apex['t_score']:.1f} exceeds the {apex['t_anomaly']:.2f} threshold."
+                f"{top['client']} has not paid {top['amount_fmt']} "
+                f"in {top['days_since_issue']} days: {top['why']}."
             )
 
         if tool_name == "get_cashflow_projection":
             co = result.get("crossover_day")
             if co:
                 return (
-                    f"Cash goes negative on Day {co} under the do-nothing baseline. "
-                    f"Minimum balance is {result['min_balance_fmt']} on Day {result['min_balance_day']}."
+                    f"If late customers do not pay, your cash runs out on day {co}. "
+                    f"The lowest point is {result['min_balance_fmt']} on Day {result['min_balance_day']}."
                 )
             return (
-                f"No cash crossover within 90 days. "
+                f"Your cash is expected to last at least 90 days. "
                 f"Day 30: {result['day30_fmt']}, Day 90: {result['day90_fmt']}."
             )
 
@@ -263,23 +326,23 @@ class AgenticBackend:
             pay_now   = [d for d in decisions if d["action"] == "PAY_NOW"]
             scheduled = [d for d in decisions if d["action"] == "SCHEDULED"]
             return (
-                f"Spendable cash: {result['spendable_fmt']}. "
+                f"You can safely spend {result['spendable_fmt']} now. "
                 f"{len(pay_now)} bill(s) can be paid now. "
-                f"{len(scheduled)} bill(s) blocked on collections."
+                f"{len(scheduled)} bill(s) must wait until customers pay."
             )
 
         if tool_name == "run_what_if":
             return (
-                f"{result['scenario_label']}: risk level changes from "
-                f"{result['old_risk_level']} to {result['new_risk_level']}. "
-                f"Cash gained: {result['delta_cash_fmt']}."
+                f"{result['scenario_label']}: your risk would go from "
+                f"{RISK[result['old_risk_level']].lower()} to {RISK[result['new_risk_level']].lower()}. "
+                f"Cash you would get: {result['delta_cash_fmt']}."
             )
 
         if tool_name == "get_bankability_report":
             return (
-                f"Bankability grade: {result['grade']} ({result['score']}/100). "
-                f"Eligible for: {', '.join(result['eligible_schemes']) or 'no schemes currently'}. "
-                f"CCC is {result['ccc_days']:.0f} days."
+                f"Loan readiness grade: {result['grade']} ({result['score']}/100). "
+                f"May fit: {', '.join(result['eligible_schemes']) or 'none of the loan types right now'}. "
+                "This is a rough guide, so ask your bank."
             )
 
         if tool_name == "get_gst_calendar":
@@ -291,12 +354,15 @@ class AgenticBackend:
                 )
             return "No upcoming GST obligations in the next 90 days."
 
+        if tool_name == "draft_collection_email" and result.get("body"):
+            return f"Here is a draft for {result['client']}:\n\n{result['body']}"
+
         # Generic fallback
         return json.dumps(result, indent=2, default=str)[:300]
 
     def _static_answer(self, query: str) -> str:
         """
-        Engine-only answer for when LLM is offline or grounding fails.
+        Engine-only answer for when the model is offline or an answer fails a check.
         Answers common questions from AnalysisResult data.
         """
         q = query.lower()
@@ -304,38 +370,53 @@ class AgenticBackend:
         proj = self.result.projection
         bank = self.result.bankability
 
-        if any(w in q for w in ("runway", "days", "cash")):
+        named = find_clients(query, self._clients)
+        if named:
+            return " ".join(self._client_answer(c) for c in named)
+
+        if any(w in q for w in ("runway", "days", "cash", "last")):
             return (
-                f"Cash runway is {liq.runway_days:.0f} days. "
-                f"Risk level is {liq.risk_level} ({liq.risk_score}/100)."
+                f"Your cash will last about {liq.runway_days:.0f} days. "
+                f"Your risk level is {RISK[liq.risk_level].lower()} ({liq.risk_score}/100, higher is safer)."
             )
 
-        if any(w in q for w in ("invoice", "overdue", "apex", "client", "anomal")):
-            apex = next(
+        if any(w in q for w in ("invoice", "overdue", "client", "customer", "anomal", "who ", "late", "chase")):
+            top = next(
                 (a for a in self.result.anomalies.anomalies if a.severity == "ANOMALY"), None
             )
-            if apex:
+            if top:
                 return (
-                    f"{apex.client} has not paid {format_inr(apex.invoice_amount)} "
-                    f"in {apex.days_since_issue} days."
+                    f"{top.client} has not paid {format_inr(top.invoice_amount)} "
+                    f"in {top.days_since_issue} days."
                 )
-            return "No anomalous invoices detected."
+            return "No customer is unusually late."
 
         if any(w in q for w in ("crossover", "negative", "out of cash", "project")):
             if proj.crossover_day:
-                return f"Cash goes negative on Day {proj.crossover_day}."
-            return f"No cash crossover within 90 days. Day 90 balance: {format_inr(proj.day90)}."
+                return f"If late customers do not pay, your cash runs out on day {proj.crossover_day}."
+            return f"Your cash is expected to last at least 90 days. Day 90 balance: {format_inr(proj.day90)}."
 
         if any(w in q for w in ("loan", "mudra", "cgtmse", "bank", "credit")):
             return (
-                f"Bankability grade {bank.grade} ({bank.score}/100). "
-                f"CCC is {bank.ccc_days:.0f} days. "
-                f"Eligible: {', '.join(bank.eligible_schemes) or 'no schemes currently'}."
+                f"Loan readiness grade {bank.grade} ({bank.score}/100). "
+                f"May fit: {', '.join(bank.eligible_schemes) or 'none of the loan types right now'}. "
+                "This is a rough guide, so ask your bank."
             )
 
         # Default: risk summary
         return (
-            f"Risk level: {liq.risk_level} ({liq.risk_score}/100). "
-            f"Runway: {liq.runway_days:.0f} days. "
-            f"Ask Analyse first if you haven't already."
+            f"Your risk level is {RISK[liq.risk_level].lower()} ({liq.risk_score}/100, higher is safer). "
+            f"Your cash will last about {liq.runway_days:.0f} days."
         )
+
+
+def _numbers_in(value: Any) -> set[float]:
+    """Every number in a tool result, including those written inside text."""
+    if isinstance(value, bool) or value is None:
+        return set()
+    if isinstance(value, (int, float)):
+        return {float(value)}
+    if isinstance(value, str):
+        return set(extract_numbers(value))
+    items = value.values() if isinstance(value, dict) else value
+    return {n for item in items for n in _numbers_in(item)}

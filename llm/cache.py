@@ -4,10 +4,10 @@
 # Deps: core/config.py
 #
 # RULES:
-#   Cache key = sha256(snapshot_hash | PROMPT_VERSION | MODEL_ID | prompt_kind)
+#   Cache key = sha256(snapshot_hash | PROMPT_VERSION | model | prompt_kind)
 #   If data changes     → snapshot_hash changes → cache miss → fresh generation
 #   If prompt changes   → bump PROMPT_VERSION in config.py → cache miss
-#   If model changes    → MODEL_ID changes → cache miss
+#   If model changes    → each model has its own answers
 #   Bypass: pass bypass_cache=True to skip read (Regenerate button)
 #   All failures collapse to None — caller uses fallback
 
@@ -41,7 +41,7 @@ def _get_conn() -> sqlite3.Connection:
     return conn
 
 
-def cache_key(snapshot_hash: str, prompt_kind: str) -> str:
+def cache_key(snapshot_hash: str, prompt_kind: str, model: str = MODEL_ID) -> str:
     """
     Deterministic cache key.
 
@@ -51,7 +51,7 @@ def cache_key(snapshot_hash: str, prompt_kind: str) -> str:
     Same inputs always produce same key.
     Any input change produces a different key.
     """
-    raw = f"{snapshot_hash}|{PROMPT_VERSION}|{MODEL_ID}|{prompt_kind}"
+    raw = f"{snapshot_hash}|{PROMPT_VERSION}|{model}|{prompt_kind}"
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
