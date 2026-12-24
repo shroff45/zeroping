@@ -297,6 +297,17 @@ def test_two_step_question(box):
     assert json.loads(last[3]["content"])["count"] == 2
 
 
+def test_dodging_the_question_is_pushed_once_then_answered_by_the_app(box):
+    dodge = say("I can help. Which client do you mean?")
+    answer = "Call Apex Builders first. They owe ₹1,85,000."
+    agent, sent = box(dodge, tools(call("get_anomalous_invoices")), say(answer))
+    assert agent.ask("Who should I call first?")[0] == answer
+    assert sent[1]["messages"][-1]["content"] == ab._NUDGE
+    agent, sent = box(dodge)
+    text, _ = agent.ask("Who should I call first?")
+    assert "Apex Builders has not paid ₹1,85,000" in text and len(sent) == 2
+
+
 def test_several_calls_in_one_reply_and_unknown_tool(box):
     agent, sent = box(tools(call("get_liquidity_score"), call("send_money", amount=98_765)),
                       say("I sent ₹98,765."))

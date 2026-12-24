@@ -142,7 +142,7 @@ def _controls(has_result: bool) -> tuple[bool, bool, bool]:
         demo.start()
         st.rerun()
     regenerate = has_result and healthy and c3.button(
-        "Rewrite the summary", icon=":material/refresh:", width="stretch", key="btn_regen")
+        "Write summary with AI", icon=":material/auto_awesome:", width="stretch", key="btn_regen")
 
     with st.expander("🔄 Reload the sample business"):
         # It overwrites the ledger, so real data needs a confirmation
@@ -184,6 +184,7 @@ def _ask_gemma(result) -> None:
 
 # ── Main content ──────────────────────────────────────────────────────
 analyse_clicked = regen_clicked = reset_clicked = False
+busy = st.empty()           # progress shows at the top, whatever page is open
 
 if demo.is_on():
     demo.render(llm, healthy)
@@ -223,7 +224,7 @@ else:
         st.success(notice)
 
     with shell.page("dashboard"):
-        dashboard.render(result)
+        dashboard.render(result, recovery.last_steps())
     with shell.page("invoices"):
         invoices.render(result)
     with shell.page("recovery"):
@@ -306,20 +307,16 @@ if reset_clicked:
 if analyse_clicked and not st.session_state.running:
     st.session_state.running = True
 
-    with st.spinner("Analysing your ledger..."):
+    with busy, st.spinner("Analysing your ledger..."):
         with get_session() as sess:
             snap = load_snapshot(sess)
         result = run_pipeline(snap)
         st.session_state.result = result
 
-        # Dashboard narrative (cache-first)
-        narr = _generate_narrative(
-            result,
-            prompt_kind="dashboard",
-            messages=dashboard_messages(result),
-            fallback_fn=dashboard_fallback,
-        )
-        st.session_state.narratives["dashboard"] = narr
+        # No AI call here: it can take 20 seconds, and the dashboard does not need it.
+        # A summary the AI wrote earlier for the same figures is reused.
+        st.session_state.narratives = {"dashboard": _generate_narrative(
+            result, prompt_kind="dashboard", messages=[], fallback_fn=dashboard_fallback)}
 
     st.session_state.running = False
     shell.go("dashboard")
@@ -327,12 +324,12 @@ if analyse_clicked and not st.session_state.running:
 
 if regen_clicked and st.session_state.result:
     result = st.session_state.result
-    narr   = _generate_narrative(
-        result,
-        prompt_kind="dashboard",
-        messages=dashboard_messages(result),
-        fallback_fn=dashboard_fallback,
-        bypass=True,
-    )
-    st.session_state.narratives["dashboard"] = narr
+    with busy, st.spinner("The AI is writing your summary on this computer..."):
+        st.session_state.narratives["dashboard"] = _generate_narrative(
+            result,
+            prompt_kind="dashboard",
+            messages=dashboard_messages(result),
+            fallback_fn=dashboard_fallback,
+            bypass=True,
+        )
     st.rerun()

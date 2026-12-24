@@ -565,6 +565,7 @@ small, .stCaption, div[data-testid="stCaptionContainer"], div[data-testid="stCap
 .month .other { color: #857A6F; }
 .month .today { width: 34px; margin: 0 auto; border-radius: 50%; background: var(--green); color: var(--cream); }
 .month .due::after { content: ""; position: absolute; left: calc(50% - 3px); bottom: 0; width: 6px; height: 6px; border-radius: 50%; background: #B3562C; }
+.month .today.due::after { bottom: 3px; background: #F0B48C; }
 
 .st-key-quick .stButton > button { background: var(--surface-2) !important; border: 0 !important; border-radius: 16px !important; min-height: 62px; justify-content: flex-start; }
 .stApp .st-key-quick .stButton > button { padding: 0 14px !important; }

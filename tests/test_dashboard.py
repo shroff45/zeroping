@@ -113,3 +113,41 @@ def test_look_needs_no_internet_and_its_files_exist():
     assert "http" not in everything and "@import" not in everything
     files = re.findall(r"url\(app/static/([^)]+)\)", everything)
     assert len(files) == 5 and all((root / "static" / f).is_file() for f in files)
+
+
+def test_dashboard_stops_offering_a_reminder_that_was_sent(app):
+    from core.case_store import add_event
+    from core.ledger import open_invoices
+    assert "Your reminder is ready" in html(app)
+    for kind, words in (("reminder_sent", "You reminded Apex Builders"), ("reply_received", "Apex Builders replied"),
+                        ("claim_prepared", "The claim file for Apex Builders is ready")):
+        with db.get_session() as s:
+            [inv] = [i for i in open_invoices(s) if i.client == "Apex Builders"]
+            add_event(s, inv.id, kind, {})
+        app.run()
+        assert not app.exception and words in html(app) and "Your reminder is ready" not in html(app)
+
+
+def test_slower_than_usual_but_not_due_is_not_called_late():
+    snap = make_fixture_snapshot()
+    slow = [r.model_copy(update={"terms_days": 90}) for r in snap.receivables if r.client == "Apex Builders"]
+    rows = dashboard._priorities(run_pipeline(snap.model_copy(update={"receivables": tuple(slow)})))
+    assert rows[0][0] == "Check with Apex Builders" and rows[0][2] == "Not due yet"
+
+
+def test_analyse_does_not_wait_for_the_ai(app, monkeypatch):
+    from llm.backend import OllamaBackend
+    calls = []
+    monkeypatch.setattr(OllamaBackend, "health", lambda self: True)
+    monkeypatch.setattr(OllamaBackend, "generate", lambda self, *a, **k: calls.append(1))
+    click(app, "btn_analyse")
+    assert not calls and shown(app) == "dashboard"
+    click(app, "btn_regen")
+    assert calls and not app.exception
+
+
+def test_cash_below_the_buffer_is_not_called_zero_days():
+    result = run_pipeline(make_fixture_snapshot().model_copy(update={"cash_balance": 40_000.0}))
+    title, big, _ = dashboard._cash_words(result)
+    assert result.liquidity.runway_days == 0 and result.projection.crossover_day > 0
+    assert title == "Below your safety buffer" and big.startswith(str(result.projection.crossover_day))

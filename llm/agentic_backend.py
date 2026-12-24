@@ -11,7 +11,7 @@
 #
 # If the model is offline or an answer fails a check, the owner gets fixed
 # wording built from the engine numbers instead. ask() also returns the list of
-# tool calls, which the sidebar shows.
+# tool calls, which the Settings page shows.
 
 from __future__ import annotations
 
@@ -45,6 +45,8 @@ RULES:
 4. Answer in plain English. No jargon. 2-4 sentences maximum.
 5. If you cannot answer from the tool result, say so honestly.
 """
+
+_NUDGE = "Yes. Do not ask me anything else. Use the tools now, then answer my first question."
 
 # Too common in questions or business names to identify a customer on their own.
 _COMMON_WORDS = frozenset("""
@@ -115,6 +117,7 @@ class AgenticBackend:
         ]
         answer: str | None = None
         seen: set[str] = set()
+        nudged = False
 
         # One extra turn without tools, so the model has to answer with what it has.
         for turn in range(MAX_TOOL_ROUNDS + 1):
@@ -125,7 +128,16 @@ class AgenticBackend:
             calls = self._parse_tool_calls(reply)
             if not calls:
                 answer = (reply.get("content") or "").strip() or None
-                break
+                if not answer or log or not use_tools or _numbers_in(answer):
+                    break
+                # No lookup and no figures: it is dodging the question. Push it once.
+                if nudged:
+                    answer = None
+                    break
+                nudged = True
+                messages += [{"role": "assistant", "content": answer}, {"role": "user", "content": _NUDGE}]
+                answer = None
+                continue
             if not use_tools:
                 break
             messages.append({
@@ -367,7 +379,7 @@ class AgenticBackend:
                 f"Your risk level is {RISK[liq.risk_level].lower()} ({liq.risk_score}/100, higher is safer)."
             )
 
-        if any(w in q for w in ("invoice", "overdue", "client", "customer", "anomal")):
+        if any(w in q for w in ("invoice", "overdue", "client", "customer", "anomal", "who ", "late", "chase")):
             top = next(
                 (a for a in self.result.anomalies.anomalies if a.severity == "ANOMALY"), None
             )

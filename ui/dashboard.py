@@ -18,6 +18,7 @@ from html import escape
 import streamlit as st
 
 from core.config import CRITICAL_RUNWAY_DAYS, WEIGHT_DSO, WEIGHT_QR, WEIGHT_RQ, WEIGHT_RUNWAY
+from core.recovery import CaseEvent
 from core.schemas import AnalysisResult, Anomaly, WhatIfResult
 from core.money import format_inr
 from core.words import GST, SCORES, days
@@ -27,12 +28,18 @@ from ui.styles import risk_badge_html
 RANGES = {"1W": 7, "2W": 14, "1M": 30, "2M": 60, "3M": 90}
 
 
-def render(result: AnalysisResult) -> None:
-    """The dashboard: how long the cash lasts, and what to do about it."""
+def render(result: AnalysisResult, steps: dict[str, CaseEvent]) -> None:
+    """
+    The dashboard: how long the cash lasts, and what to do about it.
+
+    steps: the latest step taken with each customer (ui/recovery.py last_steps).
+    """
     from engine.what_if import what_if_scenario
 
     snap = result.snapshot
-    late = next((a for a in result.anomalies.anomalies if a.severity == "ANOMALY"), None)
+    unusual = [a for a in result.anomalies.anomalies if a.severity == "ANOMALY"]
+    # Someone past the due date can be chased; someone merely slower than usual cannot yet
+    late = next((a for a in unusual if a.days_overdue > 0), unusual[0] if unusual else None)
     paid = what_if_scenario(snap, late.client) if late else None
 
     left, right = st.columns([10, 23], gap="medium")
@@ -45,7 +52,7 @@ def render(result: AnalysisResult) -> None:
 
     quote, priorities, month = st.columns([10, 15, 13], gap="large")
     with quote:
-        _next_step(late, paid)
+        _next_step(late, paid, steps)
     with priorities:
         with st.container(key="priorities_head", horizontal=True, horizontal_alignment="distribute"):
             st.html('<div class="eyebrow">Top priorities</div>')
@@ -92,13 +99,22 @@ def _cash_card(result: AnalysisResult, late: Anomaly | None, paid: WhatIfResult 
         aside = (f"{days(paid.new_runway_days)} if {escape(late.client)}<br>pays {format_inr(paid.delta_cash)}"
                  if late else "No customer is<br>unusually late")
         if_paid = balance_if_paid(snap, late.client) if late else ()
-        st.html(f'<div class="cash-top"><div><div class="eyebrow">Cash will last</div>'
-                f'<div class="big" title="Days before your cash falls to the safety buffer">'
-                f'{days(result.liquidity.runway_days)}</div></div><div class="aside">{aside}</div></div>'
+        title, big, note = _cash_words(result)
+        st.html(f'<div class="cash-top"><div><div class="eyebrow">{title}</div>'
+                f'<div class="big" title="{note}">{big}</div></div><div class="aside">{aside}</div></div>'
                 + _chart_html(result.projection.daily_expected[:chosen], if_paid[:chosen], snap.as_of,
                               result.projection.crossover_day, late.client if late else ""))
         st.segmented_control("How far ahead", list(RANGES), default="3M", key="cash_range",
                              label_visibility="collapsed")
+
+
+def _cash_words(result: AnalysisResult) -> tuple[str, str, str]:
+    """(heading, big figure, explanation). Runway counts down to the buffer, so it is 0 below it."""
+    if result.snapshot.cash_balance > result.snapshot.min_buffer:
+        return "Cash will last", days(result.liquidity.runway_days), "Days before your cash falls to the safety buffer"
+    left = result.projection.crossover_day
+    return ("Below your safety buffer", "Over 90 days left" if left is None else f"{days(left)} left",
+            "Days before your cash is expected to reach zero")
 
 
 def _chart_html(now: tuple[float, ...], paid: tuple[float, ...], as_of: date,
@@ -169,22 +185,32 @@ def _snapshot_html(result: AnalysisResult) -> str:
                       f'<i class="icon {colour}" aria-hidden="true">{mark}</i></div>' for t, m, note, mark, colour in cards) + "</div>")
 
 
-def _next_step(late: Anomaly | None, paid: WhatIfResult | None) -> None:
-    with st.container(key="next_step"):
-        if late:
-            st.html(f'<i>✦</i><p>Ask {escape(late.client)} for {format_inr(paid.delta_cash)} today. '
-                    'Your reminder is ready.</p>')
-            st.button("Read and approve", key="dash_remind", type="tertiary",
-                      on_click=shell.go, args=("recovery", late.client))
+def _next_step(late: Anomaly | None, paid: WhatIfResult | None, steps: dict[str, CaseEvent]) -> None:
+    text, button, page = "No customer is unusually late. Keep your invoices up to date.", "Add an invoice", "invoices"
+    if late:
+        name, owed, done = escape(late.client), format_inr(paid.delta_cash), steps.get(late.client)
+        button, page = "See the next step", "recovery"
+        if late.days_overdue <= 0:
+            text = f"{name} is slower than usual, but {owed} is not due yet."
+            button, page = "See the invoice", "invoices"
+        elif done is None:
+            text, button = f"Ask {name} for {owed} today. Your reminder is ready.", "Read and approve"
+        elif done.kind == "reminder_sent":
+            text = f"You reminded {name} about {owed} on {done.at:%d %b}."
+        elif done.kind == "reply_received":
+            text = f"{name} replied on {done.at:%d %b}. {owed} is still unpaid."
         else:
-            st.html("<i>✦</i><p>No customer is unusually late. Keep your invoices up to date.</p>")
-            st.button("Add an invoice", key="dash_remind", type="tertiary",
-                      on_click=shell.go, args=("invoices",))
+            text = f"The claim file for {name} is ready. {owed} is still unpaid."
+    with st.container(key="next_step"):
+        st.html(f"<i>✦</i><p>{text}</p>")
+        st.button(button, key="dash_remind", type="tertiary", on_click=shell.go,
+                  args=(page, late.client if page == "recovery" else None))
 
 
 def _priorities(result: AnalysisResult) -> list[tuple[str, float, str]]:
     """(what to do, amount, when): unusually late customers first, then bills by due date."""
-    rows = [(f"Collect from {a.client}", a.invoice_amount, f"{days(a.days_overdue)} late")
+    rows = [(f"Collect from {a.client}", a.invoice_amount, f"{days(a.days_overdue)} late") if a.days_overdue > 0
+            else (f"Check with {a.client}", a.invoice_amount, "Not due yet")
             for a in result.anomalies.anomalies if a.severity == "ANOMALY"]
     words = {"PAY_NOW": "Pay {}", "SCHEDULED": "Keep money ready for {}", "DEFER": "Ask {} for more time"}
     rows += [(words[d.action].format(d.payee), d.amount,

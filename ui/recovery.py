@@ -20,7 +20,7 @@ from core.case_store import (
 from core.db import get_session
 from core.ledger import open_invoices
 from core.money import format_inr
-from core.recovery import CaseFacts, RecoveryCase, ReminderDraft
+from core.recovery import CaseEvent, CaseFacts, RecoveryCase, ReminderDraft
 from core.repository import is_demo
 from core.schemas import AnalysisResult
 from data.documents import read_document
@@ -48,6 +48,14 @@ STEPS = {"documents": "Documents", "legal_check": "MSMED Act check", "interest":
 ICONS = {"done": "✅", "waiting": "⏳", "blocked": "⚠️"}
 LANGUAGES = {"en": "English", "hi": "हिंदी (Hindi)"}
 YES_NO = {None: "Not answered", True: "Yes", False: "No"}
+
+
+def last_steps() -> dict[str, CaseEvent]:
+    """The latest message, reply or claim for each customer with an open invoice."""
+    kinds = ("reminder_sent", "reply_received", "claim_prepared")
+    with get_session() as sess:
+        events = [(i.client, e) for i in open_invoices(sess) for e in load_case(sess, i.id).events if e.kind in kinds]
+    return {client: e for client, e in sorted(events, key=lambda x: x[1].at)}
 
 
 def render(result: AnalysisResult, llm: OllamaBackend, healthy: bool) -> None:
