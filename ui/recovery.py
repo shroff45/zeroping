@@ -12,6 +12,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from agent.planner import Plan, make_plan
 from agent.recovery_agent import AgentRun, pick_case, run
 from core.case_store import (
     add_document, add_event, document_bytes, load_case, remove_document, save_facts,
@@ -77,6 +78,8 @@ def render(result: AnalysisResult, llm: OllamaBackend, healthy: bool) -> None:
     early = st.session_state.get(f"claim_early_{chosen}", False)
     state = run(case, claim_early=early, other_clients=others)
 
+    if llm and healthy:
+        _plan(case, state, result, llm, others)
     st.markdown("#### What to do next")
     for need in state.needs:
         st.markdown(f"- {need.text}")
@@ -90,6 +93,30 @@ def render(result: AnalysisResult, llm: OllamaBackend, healthy: bool) -> None:
     _reminder(case, state, others, llm if healthy else None)
     _claim(case, state)
     _history(case)
+
+
+def _plan(case: RecoveryCase, state: AgentRun, result: AnalysisResult, llm, others: tuple[str, ...]) -> None:
+    """The AI's advice on the next step. It changes nothing by itself."""
+    # Kept only while the case stays the same, so old advice is never shown
+    key = "ai_plan_" + hashlib.sha256((case.model_dump_json() + state.model_dump_json()).encode()).hexdigest()[:12]
+    if key not in st.session_state:
+        if not st.button("✨ Ask the AI what to do next", key="plan_ai",
+                         help="It reads the messages, papers and payment history, then suggests one step."):
+            return
+        with st.spinner("Looking at the case. This can take a minute without a graphics card..."):
+            st.session_state[key] = make_plan(case, state, result, llm, others)
+    plan: Plan = st.session_state[key]
+    with st.container(border=True):
+        if plan.source == "rules":
+            st.markdown(f"**Suggested next step:** {plan.move.text}")
+            st.caption("The AI gave no usable answer, so this comes from the fixed rules.")
+            return
+        st.markdown(f"**✨ The AI suggests:** {plan.move.text}")
+        if plan.reason != plan.move.text:
+            st.markdown(f"Why: {plan.reason}")
+        st.caption(f"It looked at: {', '.join(plan.looked_at)}. This is advice, so please check it yourself.")
+        if plan.move.id != plan.rules_move.id:
+            st.caption(f"The fixed rules would start with: {plan.rules_move.text}")
 
 
 def _record(invoice_id: int, kind: str, detail: dict) -> None:

@@ -11,6 +11,7 @@
 #   - No inline styles in ui/*.py — use CSS classes only.
 
 from __future__ import annotations
+from core.words import RISK
 
 import streamlit as st
 
@@ -523,7 +524,7 @@ def risk_badge_html(risk_level: str, risk_score: int) -> str:
     """
     return (
         f'<div class="risk-badge risk-{risk_level}">'
-        f'{risk_level}&nbsp;&nbsp;{risk_score}/100'
+        f'{RISK[risk_level]} risk&nbsp;&nbsp;{risk_score}/100'
         f'</div>'
     )
 

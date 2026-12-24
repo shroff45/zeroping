@@ -18,6 +18,7 @@ import plotly.graph_objects as go
 
 from core.schemas import AnalysisResult, CompanySnapshot
 from core.money import format_inr
+from core.words import RISK, days
 
 
 def render(result: AnalysisResult, snap: CompanySnapshot) -> None:
@@ -28,20 +29,19 @@ def render(result: AnalysisResult, snap: CompanySnapshot) -> None:
     # ── Alert banner ──────────────────────────────────────────
     if proj.crossover_day is not None:
         st.error(
-            f"⚠️ **Cash out projected: Day {proj.crossover_day}** "
-            f"({_day_to_date(snap.as_of, proj.crossover_day)}) — "
-            f"act before this date."
+            f"⚠️ **Your cash may run out in {days(proj.crossover_day)}** "
+            f"({_day_to_date(snap.as_of, proj.crossover_day)}) "
+            f"if late customers still have not paid."
         )
     else:
-        st.success("No cash crossover within 90 days under baseline.")
+        st.success("Your cash is expected to last at least 90 days.")
 
     # ── Excluded receivables notice ───────────────────────────
     if proj.excluded_receivables:
         excluded_names = ", ".join(proj.excluded_receivables)
         st.caption(
-            f"⚠️ Excluded from baseline (anomalous — cannot be relied on): "
-            f"**{excluded_names}**. "
-            f"Baseline is conservative."
+            f"To be safe, this does not count on money from **{excluded_names}**, "
+            "because the payment is unusually late."
         )
 
     # ── Plotly chart ──────────────────────────────────────────
@@ -50,10 +50,8 @@ def render(result: AnalysisResult, snap: CompanySnapshot) -> None:
 
     # ── Band explanation ──────────────────────────────────────
     st.caption(
-        "Band is a t-based **prediction interval** (df=4, n=6 months). "
-        "It widens with horizon — six months of data does not buy a "
-        "clean estimate at Day 90. "
-        "We show the honest range rather than a false precision line."
+        "The line is our best estimate and the shaded area is the likely range. "
+        "It gets wider because the further ahead we look, the less certain we can be."
     )
 
     # ── 30 / 60 / 90 day readout ──────────────────────────────
@@ -71,7 +69,7 @@ def render(result: AnalysisResult, snap: CompanySnapshot) -> None:
     _render_what_if(result, snap)
 
     # ── Daily ledger detail ───────────────────────────────────
-    with st.expander("Daily ledger detail (first 30 days)", expanded=False):
+    with st.expander("Day by day, next 30 days", expanded=False):
         _render_daily_table(proj)
 
 
@@ -91,7 +89,7 @@ def _build_chart(proj) -> go.Figure:
         fill="toself",
         fillcolor="rgba(56,189,248,0.12)",
         line=dict(color="rgba(0,0,0,0)"),
-        name="Prediction band (95%)",
+        name="Likely range",
         hoverinfo="skip",
     ))
 
@@ -100,7 +98,7 @@ def _build_chart(proj) -> go.Figure:
         x=days,
         y=list(proj.daily_upper),
         line=dict(color="rgba(56,189,248,0.3)", width=1, dash="dot"),
-        name="Upper bound",
+        name="Higher end",
         hoverinfo="skip",
     ))
 
@@ -109,7 +107,7 @@ def _build_chart(proj) -> go.Figure:
         x=days,
         y=list(proj.daily_lower),
         line=dict(color="rgba(56,189,248,0.3)", width=1, dash="dot"),
-        name="Lower bound",
+        name="Lower end",
         hoverinfo="skip",
     ))
 
@@ -154,7 +152,7 @@ def _build_chart(proj) -> go.Figure:
         fig.add_annotation(
             x=proj.min_balance_day,
             y=proj.min_balance,
-            text=f"Min {format_inr(proj.min_balance)}",
+            text=f"Lowest: {format_inr(proj.min_balance)}",
             showarrow=True,
             arrowhead=2,
             arrowcolor="#F59E0B",
@@ -208,13 +206,13 @@ def _day_metric(
         delta=None,
     )
     st.caption(
-        f"Range: {format_inr(lower)} → {format_inr(upper)}"
+        f"Likely between {format_inr(lower)} and {format_inr(upper)}"
     )
 
 
 def _render_daily_table(proj) -> None:
     """Show first 30 days as a simple markdown table."""
-    rows = ["| Day | Expected | Lower | Upper |",
+    rows = ["| Day | Expected | Lower end | Higher end |",
             "|-----|----------|-------|-------|"]
 
     for i in range(30):
@@ -242,10 +240,9 @@ def _render_what_if(result: AnalysisResult, snap: CompanySnapshot) -> None:
     All computation in engine/what_if.py, not here.
     """
     st.divider()
-    st.markdown("#### 💡 What-If Scenario")
+    st.markdown("#### 💡 What if they paid today?")
     st.caption(
-        "Select a flagged client and simulate their invoice being paid today. "
-        "Engines re-run on a copy of the snapshot — no data is saved."
+        "Choose a late customer to see what their payment would change. Nothing is saved."
     )
 
     # Only show anomalous clients (the interesting ones)
@@ -256,30 +253,26 @@ def _render_what_if(result: AnalysisResult, snap: CompanySnapshot) -> None:
     ))
 
     if not anomalous:
-        st.caption("No anomalous clients to simulate. All AR looks normal.")
+        st.caption("No customer is unusually late.")
         return
 
     selected_client = st.selectbox(
-        "Choose client to simulate payment",
+        "Customer",
         options=anomalous,
         key="whatif_client_select",
     )
 
     run_btn = st.button(
-        "▶ Run scenario",
+        "▶ Show me",
         type="primary",
         key="whatif_run",
     )
 
     if run_btn and selected_client:
         from engine.what_if import what_if_scenario
-        with st.spinner(f"Simulating {selected_client} payment..."):
+        with st.spinner("Working it out..."):
             wif = what_if_scenario(snap, selected_client)
 
-        st.markdown(
-            '<div class="whatif-result-box">',
-            unsafe_allow_html=True,
-        )
         st.markdown(
             f'<div class="whatif-label">{wif.scenario_label}</div>',
             unsafe_allow_html=True,
@@ -288,48 +281,48 @@ def _render_what_if(result: AnalysisResult, snap: CompanySnapshot) -> None:
         wc1, wc2, wc3 = st.columns(3)
         with wc1:
             st.metric(
-                "Cash Gained",
+                "Cash you would get",
                 format_inr(wif.delta_cash),
-                delta="immediate",
+                delta=None,
                 delta_color="normal",
             )
         with wc2:
             crossover_label = (
                 f"Day {wif.new_crossover_day}"
                 if wif.new_crossover_day
-                else "None in 90d"
+                else "Not in 90 days"
             )
             old_crossover = result.projection.crossover_day
             crossover_delta = (
                 f"was Day {old_crossover}" if old_crossover else ""
             )
             st.metric(
-                "Crossover",
+                "Cash runs out",
                 crossover_label,
                 delta=crossover_delta,
+                delta_arrow="off",
                 delta_color="off",
             )
         with wc3:
             st.metric(
-                "Risk Level After",
-                wif.new_risk_level,
-                delta=f"was {result.liquidity.risk_level}",
+                "Risk",
+                RISK[wif.new_risk_level],
+                delta=f"was {RISK[result.liquidity.risk_level]}",
                 delta_color=(
                     "normal"
                     if wif.new_risk_level != result.liquidity.risk_level
                     else "off"
                 ),
+                delta_arrow="off",
             )
 
         if wif.payments_unlocked:
             st.success(
-                "🟢 Payments unlocked: "
+                "🟢 You could then pay: "
                 + ", ".join(wif.payments_unlocked)
             )
 
-        st.markdown("</div>", unsafe_allow_html=True)
         st.caption(
-            "Simulation only. No database write. "
-            "Engines re-run deterministically on modified snapshot."
+            "This is only a test. Your records have not changed."
         )
 

@@ -17,9 +17,10 @@ import time
 
 import streamlit as st
 
-from core.config import CRITICAL_RUNWAY_DAYS
+from core.config import CRITICAL_RUNWAY_DAYS, WEIGHT_DSO, WEIGHT_QR, WEIGHT_RQ, WEIGHT_RUNWAY
 from core.schemas import AnalysisResult
 from core.money import format_inr
+from core.words import GST, RISK, SCORES, days
 from ui.styles import risk_badge_html
 
 
@@ -51,26 +52,22 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
 
     with c1:
         st.metric(
-            label="Cash Balance",
+            label="Cash now",
             value=format_inr(approx_cash),
         )
     with c2:
-        delta_str = (
-            "⚠️ CRITICAL" if liq.risk_level == "CRITICAL"
-            else f"Score {liq.risk_score}/100"
-        )
         st.metric(
-            label="Cash Runway",
-            value=f"{liq.runway_days:.0f} days",
-            delta=delta_str,
-            delta_color="inverse" if liq.risk_level == "CRITICAL" else "normal",
+            label="Your cash lasts",
+            value=days(liq.runway_days),
+            help="Days before your cash falls to the safety buffer.",
         )
     with c3:
         st.metric(
-            label="Min Balance (90d)",
+            label="Lowest point, next 90 days",
             value=format_inr(proj.min_balance),
-            delta=f"Day {proj.min_balance_day}",
+            delta=f"in {days(proj.min_balance_day)}",
             delta_color="off",
+            delta_arrow="off",
         )
     with c4:
         overdue_ar = sum(
@@ -79,7 +76,7 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
             if a.days_overdue > 0
         )
         st.metric(
-            label="Overdue AR",
+            label="Late payments owed to you",
             value=format_inr(overdue_ar),
         )
 
@@ -93,7 +90,8 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
     )
 
     if apex:
-        _render_intervention_box(result, apex)
+        with st.container(border=True):
+            _render_intervention_box(result, apex)
 
     # ── GST Calendar ──────────────────────────────────────────
     _render_gst_panel(result)
@@ -105,25 +103,24 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
 
     # ── Narrative card ────────────────────────────────────────
     if narrative:
-        _render_narrative(result, narrative)
+        with st.container(border=True):
+            _render_narrative(result, narrative)
     else:
         st.info("Click **Analyse** to generate insights.")
 
     # ── Score breakdown ───────────────────────────────────────
-    with st.expander("Score breakdown", expanded=False):
+    with st.expander("How the risk score is worked out", expanded=False):
         st.caption(
-            "Lower score = worse. CRITICAL < 25, "
-            f"or under {CRITICAL_RUNWAY_DAYS} days of cash at any score. "
-            "Weights: runway 40%, receivables quality 25%, "
-            "quick ratio 20%, DSO 15%."
+            "Out of 100, and higher is safer. Below 25 is critical, and so is having "
+            f"fewer than {CRITICAL_RUNWAY_DAYS} days of cash."
         )
+        weights = {"runway": WEIGHT_RUNWAY, "quick_r": WEIGHT_QR, "dso": WEIGHT_DSO, "rec_qual": WEIGHT_RQ}
         for component, score in liq.components.items():
-            label = component.replace("_", " ").title()
-            st.markdown(f"**{label}**: {score:.1f} pts")
+            st.markdown(f"{SCORES[component]}: **{score:.0f}** of {weights[component] * 100:.0f}")
 
     # ── Grounding audit panel ─────────────────────────────────
     if narrative:
-        with st.expander("🔍 Grounding audit", expanded=False):
+        with st.expander("🔍 How the AI's numbers were checked", expanded=False):
             _render_grounding_audit(result, narrative)
 
 
@@ -139,11 +136,7 @@ def _render_intervention_box(result: AnalysisResult, apex) -> None:
     # Re-run the real engines, so this box always agrees with the What-If tab
     wif = what_if_scenario(result.snapshot, apex.client)
 
-    st.markdown(
-        '<div class="intervention-box">',
-        unsafe_allow_html=True,
-    )
-    st.markdown(f"#### 💡 One collection changes everything")
+    st.markdown(f"#### 💡 One payment changes everything")
     st.markdown(
         f"If **{apex.client}** pays their "
         f"**{format_inr(wif.delta_cash)}** outstanding:"
@@ -152,15 +145,16 @@ def _render_intervention_box(result: AnalysisResult, apex) -> None:
     ic1, ic2, ic3 = st.columns(3)
     with ic1:
         st.metric(
-            "Risk level",
-            wif.new_risk_level,
-            delta=f"from {result.liquidity.risk_level}",
-            delta_color="inverse",
+            "Risk",
+            RISK[wif.new_risk_level],
+            delta=f"was {RISK[result.liquidity.risk_level]}",
+            delta_color="off",
+            delta_arrow="off",
         )
     with ic2:
         st.metric(
-            "Cash runway",
-            f"{wif.new_runway_days:.0f} days",
+            "Your cash lasts",
+            days(wif.new_runway_days),
             delta=f"+{wif.new_runway_days - result.liquidity.runway_days:.0f} days",
         )
     with ic3:
@@ -171,29 +165,23 @@ def _render_intervention_box(result: AnalysisResult, apex) -> None:
         ]
         if scheduled:
             st.metric(
-                "Unblocked",
-                f"{len(scheduled)} payment{'s' if len(scheduled) > 1 else ''}",
+                "You could then pay",
+                f"{len(scheduled)} bill{'s' if len(scheduled) > 1 else ''}",
                 delta=", ".join(d.payee for d in scheduled[:2]),
                 delta_color="off",
+                delta_arrow="off",
             )
 
-    st.markdown('</div>', unsafe_allow_html=True)
-    st.divider()
 
 
 def _render_narrative(result: AnalysisResult, narrative: dict) -> None:
     """Render LLM/fallback narrative with typewriter on headline."""
     is_fallback = result.liquidity.is_fallback
 
-    st.markdown(
-        '<div class="narrative-card">',
-        unsafe_allow_html=True,
-    )
-
     if is_fallback:
         st.markdown(
-            '<div class="fallback-badge">template mode — '
-            'Ollama offline</div>',
+            '<div class="fallback-badge">standard wording, '
+            'the AI is off</div>',
             unsafe_allow_html=True,
         )
 
@@ -218,7 +206,6 @@ def _render_narrative(result: AnalysisResult, narrative: dict) -> None:
     if action:
         st.info(f"**Action:** {action}")
 
-    st.markdown('</div>', unsafe_allow_html=True)
 
 
 def _render_grounding_audit(result: AnalysisResult, narrative: dict) -> None:
@@ -237,28 +224,28 @@ def _render_grounding_audit(result: AnalysisResult, narrative: dict) -> None:
     if summary["is_clean"]:
         st.markdown(
             f'<div class="grounding-pass">'
-            f'✅ {total} numbers checked — 0 rejections'
+            f'✅ {total} numbers checked, and all match your records'
             f'</div>',
             unsafe_allow_html=True,
         )
     else:
         st.markdown(
             f'<div class="grounding-fail">'
-            f'❌ {len(summary["rejected"])} rejection(s) detected'
+            f'❌ {len(summary["rejected"])} number(s) do not match your records'
             f'</div>',
             unsafe_allow_html=True,
         )
 
-    st.caption("Every number in the narrative is validated against engine outputs.")
+    st.caption("Every number in the summary is compared with the app's own calculations.")
 
     if summary["passed"]:
         st.markdown(
-            "**Verified numbers:** "
+            "**Matched:** "
             + ", ".join(str(n) for n in sorted(set(summary["passed"]))[:8])
         )
     if summary["rejected"]:
         st.error(
-            "**Rejected (not from engines):** "
+            "**Not matched:** "
             + ", ".join(str(n) for n in summary["rejected"])
         )
 
@@ -274,9 +261,9 @@ def _render_gst_panel(result: AnalysisResult) -> None:
         for e in gst.events
     )
 
-    with st.expander("🗓️ Upcoming GST Obligations", expanded=has_urgent):
+    with st.expander("🗓️ GST dates", expanded=has_urgent):
         if not gst.events:
-            st.caption("No upcoming GST obligations in the next 90 days.")
+            st.caption("No GST dates in the next 90 days.")
             return
 
         for event in gst.events:
@@ -284,12 +271,12 @@ def _render_gst_panel(result: AnalysisResult) -> None:
             css = urgency.lower()
             badge = (
                 f'<span class="gst-badge gst-badge-{urgency}">'
-                f'{urgency}</span>'
+                f'{GST[urgency]}</span>'
             )
             days_text = (
-                f"{abs(event.days_until_due)}d overdue"
+                f"{days(abs(event.days_until_due))} overdue"
                 if event.days_until_due < 0
-                else f"in {event.days_until_due}d"
+                else f"in {days(event.days_until_due)}"
             )
             amount_text = (
                 f" &nbsp;·&nbsp; {format_inr(event.amount)}"
@@ -309,7 +296,7 @@ def _render_gst_panel(result: AnalysisResult) -> None:
             "Usual dates for businesses that file every month. Quarterly (QRMP) filers "
             "usually have the 22nd or 24th after each quarter. Dates can be extended, "
             "so check the GST portal. "
-            "Amounts shown only when a matching payable row exists."
+            "An amount is shown only if you have added that bill."
         )
 
 
@@ -320,9 +307,9 @@ def _render_bankability_panel(result: AnalysisResult) -> None:
     """
     bank = result.bankability
 
-    with st.expander("🏦 Loan Eligibility (Mudra / CGTMSE)", expanded=False):
+    with st.expander("🏦 Could I get a loan? (Mudra / CGTMSE)", expanded=False):
         if bank.is_fallback:
-            st.caption("Bankability engine not available.")
+            st.caption("This could not be worked out.")
             return
 
         b1, b2 = st.columns([1, 3])
@@ -340,9 +327,9 @@ def _render_bankability_panel(result: AnalysisResult) -> None:
             with bc1:
                 st.metric("Score", f"{bank.score} / 100")
             with bc2:
-                st.metric("Mudra Tier", bank.mudra_tier)
+                st.metric("Mudra loan type", bank.mudra_tier)
             with bc3:
-                st.metric("CCC", f"{bank.ccc_days:.0f}d")
+                st.metric("Cash tied up for", days(bank.ccc_days))
 
             if bank.eligible_schemes:
                 schemes_html = " ".join(
@@ -350,20 +337,19 @@ def _render_bankability_panel(result: AnalysisResult) -> None:
                     for s in bank.eligible_schemes
                 )
                 st.markdown(
-                    f"**Eligible schemes:** {schemes_html}",
+                    f"**May fit:** {schemes_html}",
                     unsafe_allow_html=True,
                 )
             else:
-                st.warning("No schemes currently eligible.")
+                st.warning("None of these loan types fits right now.")
 
             st.caption(
-                f"DSO: {bank.dso_days:.0f}d &nbsp;·&nbsp; "
-                f"DPO: {bank.dpo_days:.0f}d &nbsp;·&nbsp; "
-                f"CCC: {bank.ccc_days:.0f}d",
+                f"Customers pay you in about {days(bank.dso_days)}. "
+                f"You pay suppliers in about {days(bank.dpo_days)}."
             )
 
         if bank.blockers:
-            st.markdown("**What's blocking a better grade:**")
+            st.markdown("**What would help:**")
             for blocker in bank.blockers:
                 st.markdown(
                     f'<div class="bankability-blocker">⚠️ {blocker}</div>',
@@ -371,8 +357,7 @@ def _render_bankability_panel(result: AnalysisResult) -> None:
                 )
 
         st.caption(
-            "Computed from runway, DSO, and quick ratio. "
-            "Resolve blockers above to improve eligibility."
+            "A rough guide using LedgeAI's own limits, not a lender's decision. Ask your bank."
         )
 
 

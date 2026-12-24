@@ -13,12 +13,12 @@ from datetime import date
 import streamlit as st
 
 from core.db import get_session
-from core.config import ANOMALY_MIN_HISTORY
 from core.schemas import AnalysisResult
+from core.words import days, invoice_status
 from core.money import format_inr
-from data.documents import read_invoice
+from data.documents import match_client, read_invoice
 from data.csv_import import parse_csv
-from core.ledger import import_invoices
+from core.ledger import client_names, import_invoices
 from ui.ledger_forms import render_invoice_update, render_past_payment
 from ui.refresh import show_import
 
@@ -38,11 +38,8 @@ def render(result: AnalysisResult) -> None:
         st.info("No open invoices to display. Upload an invoice above to get started.")
         return
 
-    st.markdown("### Open Invoice Status")
-    st.caption(
-        "Anomaly detection uses t-score (Student's t, df = n − 1) against each client's "
-        "payment history. † = still unpaid, t understates true delay."
-    )
+    st.markdown("### Who owes you money")
+    st.caption("Each customer is compared with how they paid you before.")
 
     for anom in anomalies:
         _render_invoice_row(anom)
@@ -55,11 +52,22 @@ def _read_once(name: str, data: bytes):
     return read_invoice(name, data)
 
 
+def _customer(parsed) -> tuple[str, list[str]]:
+    """The customer's name as the ledger spells it, so one customer does not become two."""
+    read = parsed.fields.get("client", "")
+    with get_session() as sess:
+        known = client_names(sess)
+    same = match_client(read, known) if read else match_client(parsed.text, known)
+    if same and same != read:
+        return same, [f"Matched to your customer {same}" + (f" (the bill says {read})." if read else ".")]
+    return read, []
+
+
 def _render_invoice_upload(as_of: date) -> None:
     """Upload section: PDF (single invoice) or CSV (bulk)."""
-    with st.expander("➕ Upload Invoice / Add Receivable", expanded=False):
+    with st.expander("➕ Add an invoice", expanded=False):
         up_tab_pdf, up_tab_csv, up_tab_past = st.tabs(
-            ["📄 Invoice file", "📊 CSV Bulk Import", "🕘 Past payment"]
+            ["📄 Invoice file", "📊 Many at once (CSV)", "🕘 Past payment"]
         )
         with up_tab_past:
             render_past_payment(as_of)
@@ -76,19 +84,20 @@ def _render_invoice_upload(as_of: date) -> None:
             if pdf_file:
                 parsed = _read_once(pdf_file.name, pdf_file.getvalue())
                 fields = parsed.fields
+                client, notes = _customer(parsed)
                 # New file, new widgets: otherwise the boxes keep the last invoice's values
                 file_id = hashlib.sha256(pdf_file.getvalue()).hexdigest()[:8]
-                for warning in parsed.warnings:
+                for warning in (*parsed.warnings, *notes):
                     st.warning(warning)
 
                 if parsed.text:
                     # Editable preview — user can correct before saving
-                    st.markdown("**Parsed fields — edit if needed:**")
+                    st.markdown("**Check these before you add them:**")
                     c1, c2 = st.columns(2)
                     with c1:
                         client_val = st.text_input(
-                            "Client name",
-                            value=fields.get("client") or "",
+                            "Customer",
+                            value=client,
                             key=f"inv_pdf_client_{file_id}",
                         )
                         amount_val = st.number_input(
@@ -106,7 +115,7 @@ def _render_invoice_upload(as_of: date) -> None:
                             key=f"inv_pdf_date_{file_id}",
                         )
                         terms_val = st.number_input(
-                            "Payment terms (days)",
+                            "Days to pay",
                             value=int(fields.get("terms_days") or 30),
                             min_value=1,
                             max_value=365,
@@ -114,11 +123,11 @@ def _render_invoice_upload(as_of: date) -> None:
                             key=f"inv_pdf_terms_{file_id}",
                         )
 
-                    if st.button("✅ Add to Ledger", key="inv_pdf_confirm", type="primary"):
+                    if st.button("✅ Add this invoice", key="inv_pdf_confirm", type="primary"):
                         if not client_val.strip():
-                            st.error("Client name cannot be empty.")
+                            st.error("Enter the customer's name.")
                         elif amount_val <= 0:
-                            st.error("Amount must be > 0.")
+                            st.error("Enter the amount.")
                         elif date_val is None:
                             st.error("Enter the invoice date.")
                         else:
@@ -140,7 +149,7 @@ def _render_invoice_upload(as_of: date) -> None:
                 "Accepts ₹, Rs., commas. Dates: DD/MM/YYYY, DD-MM-YYYY, etc."
             )
             csv_file = st.file_uploader(
-                "Receivables CSV",
+                "Invoices CSV",
                 type=["csv"],
                 key="inv_csv_upload",
                 label_visibility="collapsed",
@@ -153,10 +162,10 @@ def _render_invoice_upload(as_of: date) -> None:
                     import pandas as pd
                     preview = pd.DataFrame([
                         {
-                            "Client":    r["client"],
+                            "Customer":  r["client"],
                             "Amount":    format_inr(r["amount"]),
                             "Date":      str(r["issue_date"]),
-                            "Terms (d)": r["terms_days"],
+                            "Days to pay": r["terms_days"],
                             "Paid on":   str(r["paid_date"] or ""),
                         }
                         for r in rows
@@ -177,44 +186,11 @@ def _render_invoice_upload(as_of: date) -> None:
 # ── Private helpers ───────────────────────────────────────────────────
 
 def _render_invoice_row(anom) -> None:
-
-    severity = anom.severity
-    client   = anom.client
-
-    # ── Severity row ──────────────────────────────────────────────
-    st.markdown(
-        f'<div class="severity-row severity-{severity}">',
-        unsafe_allow_html=True,
-    )
-
-    col1, col2, col3 = st.columns([4, 2, 1])
-
-    with col1:
-        icon = {"ANOMALY": "🔴", "WATCH": "🟡", "NORMAL": "🟢"}[severity]
-        st.markdown(f"**{icon} {client}**")
-
-        parts = [f"{anom.days_since_issue}d since issue"]
+    icon, status, why = invoice_status(anom)
+    with st.container(border=True):
+        name, amount = st.columns([3, 1])
+        name.markdown(f"{icon} **{anom.client}**: {status}")
+        name.caption(why + (" Open the 🤝 Recovery tab to follow it up." if anom.severity == "ANOMALY" else ""))
+        amount.markdown(f"**{format_inr(anom.invoice_amount)}**")
         if anom.days_overdue > 0:
-            parts.append(f"{anom.days_overdue}d overdue")
-        if anom.censored:
-            parts.append("† t understates (still unpaid)")
-        st.caption(" · ".join(parts))
-
-    with col2:
-        st.markdown(f"**{format_inr(anom.invoice_amount)}**")
-        if anom.t_score > 0 and anom.std_days > 0:
-            st.caption(
-                f"t={anom.t_score:.1f} · "
-                f"threshold {anom.t_anomaly:.2f} · "
-                f"avg {anom.mean_days:.0f}d"
-            )
-        elif anom.t_anomaly == 0:
-            st.caption(f"Add {ANOMALY_MIN_HISTORY} past payments to judge this customer")
-
-    with col3:
-        st.markdown(f"**{severity}**")
-
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    if severity == "ANOMALY":
-        st.caption("Open the 🤝 Recovery tab to send a reminder.")
+            amount.caption(f"{days(anom.days_overdue)} past the due date")

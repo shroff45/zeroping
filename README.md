@@ -44,11 +44,17 @@ To prepare the AI text in advance, start Ollama and run `python warm_cache.py`.
    purchase order, delivery proof and messages, and lists what is missing or does not agree.
    Scans and photos are read on this computer (`data/ocr.py`). Unclear values are left blank;
    the owner must check the rest. Handwriting and Hindi scans are not read reliably.
+   Known customers are recognised by name, and a total is taken from the tax table only if it adds up.
 2. **MSMED Act check and interest** (`engine/msmed.py`): uses the dated rules in
    `data/legal_rules.json`.
 3. **Reminders** (`llm/reminders.py`): polite, firm, then final, in English or Hindi.
    The owner approves the wording.
 4. **Claim file** (`engine/claim_file.py`): a ZIP for a CA or lawyer to review.
+
+**Ask the AI what to do next** (`agent/planner.py`): the local model reads the customer's reply and the
+rest of the case, then picks one step. It can only pick steps the fixed rules allow, and it cannot send,
+file or save anything. In 16 made-up cases written before the run, it chose well in 16 and the fixed
+rules alone in 8. The cases are simple, so expect mistakes on real ones.
 
 **Checked:** the RBI Bank Rates on rbi.org.in, and sections 2(b) and 15 to 18 in the 2006 text on
 India Code. **Not confirmed yet:** the wording of the 2026 amendment, which suppliers are covered, and

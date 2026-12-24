@@ -314,3 +314,31 @@ def check_answer(text: str, amounts_by_client: dict[str, set[float]]) -> list[st
             if owners:
                 problems.append(f'"{raw}" belongs to {" / ".join(owners)}, not {name}.')
     return list(dict.fromkeys(problems))
+
+
+_DAYS_LATE = re.compile(
+    r"(\d+)\s*days?\s+(?:overdue|late|past\s+(?:the\s+|its\s+|their\s+)?due|beyond\s+(?:the\s+|its\s+)?due)"
+    r"|(?:overdue|late|delayed)\s+by\s+(?:about\s+)?(\d+)\s*days?"
+    r"|(\d+)\s*दिन(?:ों)?\s+(?:से\s+)?(?:लेट|देर|विलंब|बकाया|overdue|late)", re.I)
+
+
+def wrong_days_late(text: str, days_overdue: set[int]) -> list[str]:
+    """
+    Flag "65 days overdue" when 65 is the invoice's age and it is 35 days overdue.
+    Both numbers are real, so grounding.py alone lets the mistake through.
+    """
+    said = [int(next(filter(None, m.groups()))) for m in _DAYS_LATE.finditer(text)]
+    return [f"No invoice is {n} days overdue." for n in dict.fromkeys(said) if n not in days_overdue]
+
+
+def summary_problems(summary: dict, result) -> list[str]:
+    """Mistakes in the dashboard summary that a check of the numbers alone would miss."""
+    text = "\n".join(str(v) for v in summary.values())
+    amounts: dict[str, set[float]] = {}
+    totals: dict[str, float] = {}
+    for a in result.anomalies.anomalies:
+        amounts.setdefault(a.client, set()).add(a.invoice_amount)
+        totals[a.client] = totals.get(a.client, 0.0) + a.invoice_amount
+    for client, total in totals.items():
+        amounts[client].add(total)
+    return wrong_days_late(text, {a.days_overdue for a in result.anomalies.anomalies}) + check_answer(text, amounts)

@@ -53,7 +53,8 @@ def parts(monkeypatch):
         docs=SimpleNamespace(check_documents=lambda case: READY),
         msmed=SimpleNamespace(load_rules=dict, check_eligibility=lambda *a: ELIGIBLE, calculate_interest=interest),
         reminders=SimpleNamespace(next_step=lambda case: ("polite", None, "35 days overdue."), draft_reminder=draft),
-        check=SimpleNamespace(check_message=lambda *a, **k: [], check_answer=lambda *a: []),
+        check=SimpleNamespace(check_message=lambda *a, **k: [], check_answer=lambda *a: [],
+                              wrong_days_late=lambda *a: []),
     )
     for name, fake in (("engine.document_check", p.docs), ("engine.msmed", p.msmed),
                        ("llm.reminders", p.reminders), ("llm.message_check", p.check)):
@@ -302,7 +303,7 @@ def test_several_calls_in_one_reply_and_unknown_tool(box):
     text, log = agent.ask("How am I doing?")
     assert len(log) == 2 and "Unknown tool" in log[1]["result"]["error"]
     assert "Unknown tool" in sent[-1]["messages"][-1]["content"]
-    assert "98,765" not in text and "Risk level" in text
+    assert "98,765" not in text and "risk level" in text
 
 
 def test_numbers_from_an_error_are_not_trusted(box):
@@ -361,11 +362,11 @@ def test_unknown_customer_is_an_error_not_a_zero(box):
 
 def test_offline_and_broken_replies_fall_back(box):
     agent, sent = box(say("unused"), online=False)
-    assert "runway" in agent.ask("What is my cash runway?")[0] and sent == []
+    assert "cash will last" in agent.ask("What is my cash runway?")[0] and sent == []
     for bad in (requests.ConnectionError(), requests.HTTPError(), say(""), say(None), None):
         agent, _ = box(bad)
         text, log = agent.ask("What is my cash runway?")
-        assert "runway" in text and log == []
+        assert "cash will last" in text and log == []
 
 
 def test_tool_call_written_as_text(box):
@@ -391,7 +392,7 @@ def test_any_customer_name_works_offline(box):
     assert "₹7,000" in ask("Is Balaji's bill late?")
     assert "₹9,000" in ask("राजेश ने कितना देना है?")
     assert ask("Has zenith paid?") == "Zenith has no unpaid invoices."
-    assert "runway" in ask("How much cash do the traders leave me?")
+    assert "cash will last" in ask("How much cash do the traders leave me?")
 
 
 def test_find_clients_prefers_the_longer_name():

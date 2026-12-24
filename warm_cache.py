@@ -14,6 +14,7 @@ from core.repository import load_snapshot
 from llm.backend import OllamaBackend
 from llm.cache import cache_key, put
 from llm.grounding import build_allowlist, is_grounded
+from llm.message_check import summary_problems
 from llm.prompts import SCHEMA_DASHBOARD, dashboard_messages
 
 
@@ -26,9 +27,11 @@ def warm(result, llm) -> str:
     if not ok:
         return f"rejected, unknown numbers: {unknown}"
     try:
-        json.loads(text)
+        problems = summary_problems(json.loads(text), result)
     except json.JSONDecodeError:
         return "rejected, not valid JSON"
+    if problems:
+        return f"rejected: {problems}"
     return "stored" if put(cache_key(result.snapshot_hash, "dashboard"), text) else "could not be saved"
 
 

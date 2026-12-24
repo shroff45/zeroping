@@ -29,11 +29,10 @@ def render(result: AnalysisResult) -> None:
 
     # ── Spendable header ──────────────────────────────────────
     st.metric(
-        label="Spendable now",
+        label="Safe to spend now",
         value=format_inr(plan.spendable_now),
         help=(
-            f"Cash balance minus {format_inr(result.snapshot.min_buffer)} minimum buffer. "
-            f"Never spend below the buffer."
+            f"Your cash minus the {format_inr(result.snapshot.min_buffer)} safety buffer."
         ),
     )
 
@@ -50,22 +49,25 @@ def render(result: AnalysisResult) -> None:
             format_inr(total),
             f"{len(pay_now)} bill{'s' if len(pay_now) != 1 else ''}",
             delta_color="off",
+            delta_arrow="off",
         )
     with c2:
         total = sum(d.amount for d in scheduled)
         st.metric(
-            "Scheduled (blocked)",
+            "Waiting for money",
             format_inr(total),
             f"{len(scheduled)} bill{'s' if len(scheduled) != 1 else ''}",
             delta_color="off",
+            delta_arrow="off",
         )
     with c3:
         total = sum(d.amount for d in deferred)
         st.metric(
-            "Deferred",
+            "Ask for more time",
             format_inr(total),
             f"{len(deferred)} bill{'s' if len(deferred) != 1 else ''}",
             delta_color="off",
+            delta_arrow="off",
         )
 
     st.divider()
@@ -73,24 +75,23 @@ def render(result: AnalysisResult) -> None:
     # ── PAY NOW section ───────────────────────────────────────
     if pay_now:
         st.markdown("#### ✅ Pay Now")
-        st.caption("Affordable and due soon. Pay these today.")
+        st.caption("You can afford these and they are due soon.")
         for d in pay_now:
             _render_payment_row(d)
 
     # ── SCHEDULED section ─────────────────────────────────────
     if scheduled:
-        st.markdown("#### 📅 Scheduled — Blocked")
+        st.markdown("#### 📅 Waiting for money")
         st.caption(
-            "Must be paid but cash is insufficient. "
-            "Blocked on collection. Resolve the blocker first."
+            "These must be paid, but there is not enough cash until a customer pays you."
         )
         for d in scheduled:
             _render_payment_row(d)
 
     # ── DEFER section ─────────────────────────────────────────
     if deferred:
-        st.markdown("#### ⏸️ Defer")
-        st.caption("Flexible bills. Negotiate extra time to preserve runway.")
+        st.markdown("#### ⏸️ Ask for more time")
+        st.caption("These can wait. Ask the supplier for extra time so your cash lasts longer.")
         for d in deferred:
             _render_payment_row(d)
 
@@ -98,20 +99,16 @@ def render(result: AnalysisResult) -> None:
     st.divider()
     with st.expander("How this plan was built", expanded=False):
         st.markdown(
-            "**Priority order:**\n"
-            "1. Non-flexible bills sorted by due date\n"
-            "2. Flexible bills deferred during CRITICAL/HIGH risk\n\n"
-            "**PAY_NOW rule:** Non-flexible, affordable within buffer.\n\n"
-            "**SCHEDULED rule:** Non-flexible, but cash insufficient "
-            "after buffer. Blocked until collections arrive.\n\n"
-            "**DEFER rule:** Flexible payable. "
-            "Negotiate with vendor — preserve runway first.\n\n"
-            f"**Buffer:** {format_inr(result.snapshot.min_buffer)} is always preserved. "
+            "1. Bills that cannot wait come first, earliest due date first.\n"
+            "2. If you can afford one without using the safety buffer, it says pay now.\n"
+            "3. If you cannot, it waits until a customer pays you.\n"
+            "4. Bills that can wait are put off while your risk is high or critical.\n\n"
+            f"**Safety buffer:** {format_inr(result.snapshot.min_buffer)} is always kept. "
             "You can change it under Business details in the Data tab."
         )
 
     # ── Cash waterfall ────────────────────────────────────────
-    with st.expander("Cash waterfall (PAY_NOW sequence)", expanded=False):
+    with st.expander("Your cash after each payment", expanded=False):
         _render_waterfall(result)
 
 
@@ -120,24 +117,13 @@ def render(result: AnalysisResult) -> None:
 def _render_payment_row(d: PaymentDecision) -> None:
     """Render one payment row with action-coloured styling."""
 
-    st.markdown(
-        f'<div class="payment-row pay-{d.action}">',
-        unsafe_allow_html=True,
-    )
-
-    col1, col2 = st.columns([4, 2])
-
-    with col1:
-        st.markdown(f"**{d.payee}**")
-        st.caption(d.reason)
-        st.caption(f"Due: {d.due_date.strftime('%b %d, %Y')}")
-
-    with col2:
-        st.markdown(f"**{format_inr(d.amount)}**")
+    with st.container(border=True):
+        name, amount = st.columns([3, 1])
+        name.markdown(f"**{d.payee}**")
+        name.caption(f"Due {d.due_date:%d %b %Y}. {d.reason[0].upper()}{d.reason[1:]}.")
+        amount.markdown(f"**{format_inr(d.amount)}**")
         if d.cash_after is not None:
-            st.caption(f"After: {format_inr(d.cash_after)}")
-
-    st.markdown("</div>", unsafe_allow_html=True)
+            amount.caption(f"Leaves {format_inr(d.cash_after)}")
 
 
 def _render_waterfall(result: AnalysisResult) -> None:
@@ -152,7 +138,7 @@ def _render_waterfall(result: AnalysisResult) -> None:
     ]
 
     if not pay_now:
-        st.caption("No PAY_NOW transactions in current plan.")
+        st.caption("There is nothing to pay now.")
         return
 
     approx_start = result.payments.spendable_now + result.snapshot.min_buffer
@@ -164,8 +150,7 @@ def _render_waterfall(result: AnalysisResult) -> None:
             f"= **{format_inr(d.cash_after)}** remaining"
         )
     rows.append(
-        f"\n**Buffer protected:** {format_inr(result.snapshot.min_buffer)} "
-        f"minimum always reserved."
+        f"\n**Safety buffer kept:** {format_inr(result.snapshot.min_buffer)}"
     )
 
     st.markdown("  \n".join(rows))

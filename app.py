@@ -31,6 +31,7 @@ from core.pipeline import run_pipeline
 from llm.backend import OllamaBackend
 from llm.cache import cache_key, get as cache_get, put as cache_put, clear as cache_clear
 from llm.grounding import build_allowlist, is_grounded
+from llm.message_check import summary_problems
 from llm.prompts import dashboard_messages, SCHEMA_DASHBOARD
 from llm.fallbacks import dashboard_fallback
 from ui.styles import inject_styles, risk_badge_html
@@ -91,7 +92,9 @@ def _generate_narrative(
 
     if cached:
         try:
-            return json.loads(cached)
+            saved = json.loads(cached)
+            if not summary_problems(saved, result):
+                return saved
         except Exception:
             pass
 
@@ -103,8 +106,9 @@ def _generate_narrative(
             if ok:
                 try:
                     parsed = json.loads(raw)
-                    cache_put(key, raw)
-                    return parsed
+                    if not summary_problems(parsed, result):
+                        cache_put(key, raw)
+                        return parsed
                 except Exception:
                     pass
 
@@ -117,7 +121,7 @@ def _generate_narrative(
 # ── Sidebar ───────────────────────────────────────────────────────────
 with st.sidebar:
     st.markdown("## 💎 LedgeAI")
-    st.caption("Privacy-first cashflow copilot for Indian SMEs.")
+    st.caption("Get late invoices paid. Your books stay on this computer.")
     st.divider()
 
     # Health indicator
@@ -169,7 +173,7 @@ with st.sidebar:
         user_query = st.text_input(
             "Ask about your finances",
             key="ask_gemma_input",
-            placeholder="What is my cash runway?",
+            placeholder="How long will my cash last?",
             label_visibility="collapsed",
         )
         ask_clicked = st.button(
@@ -267,21 +271,21 @@ if st.session_state.result is None:
     # Landing state
     st.markdown("## 💎 LedgeAI")
     st.markdown(
-        "**Privacy-first AI cashflow copilot for Indian SMEs.**  \n"
+        "**Get paid on time, and know when cash will run short.**  \n"
         "Your books never leave this device.  \n\n"
         "← Click **Analyse** to begin."
     )
     st.divider()
     col1, col2, col3 = st.columns(3)
     with col1:
-        st.markdown("#### 🔍 Detect")
-        st.caption("Anomalous payment patterns flagged before they become crises.")
+        st.markdown("#### 🔍 Spot")
+        st.caption("See which customers are paying later than they usually do.")
     with col2:
-        st.markdown("#### 📈 Project")
-        st.caption("90-day cash flow with honest uncertainty bands.")
+        st.markdown("#### 📈 Plan")
+        st.caption("See how long your cash will last over the next 90 days.")
     with col3:
-        st.markdown("#### ✉️ Act")
-        st.caption("Collection emails and payment plans in one click.")
+        st.markdown("#### ✉️ Recover")
+        st.caption("Get reminders and a claim file ready. You approve everything.")
     st.divider()
     render_business_form()
 
@@ -296,8 +300,8 @@ else:
         "📊 Dashboard",
         "📋 Invoices",
         "🤝 Recovery",
-        "📈 Projections",
-        "💳 Payments",
+        "📈 Cash forecast",
+        "💳 Bills to pay",
         "📂 Data",
     ])
 
@@ -315,8 +319,8 @@ else:
     with tab4:
         payments.render(result)
     with tab5:
-        st.markdown("### 📂 Data Ingestion")
-        st.markdown("Import your bank statement or receivables CSV to update the ledger.")
+        st.markdown("### 📂 Your data")
+        st.markdown("Add your bank statement or a list of invoices.")
         if demo_ledger:
             st.info(
                 f"You are viewing the sample business. Anything you import is judged against "
@@ -331,9 +335,9 @@ else:
         with data_col1:
             upload.render_upload_panel(location="tab")
         with data_col2:
-            st.markdown("### 📄 Receivables CSV")
+            st.markdown("### 📄 List of invoices (CSV)")
             csv_up = st.file_uploader(
-                "Upload receivables CSV",
+                "Upload invoices CSV",
                 type=["csv"],
                 key="csv_receivables_upload",
                 label_visibility="collapsed",
@@ -347,21 +351,21 @@ else:
                 for e in csv_errors:
                     st.warning(e)
                 if rows:
-                    st.success(f"Parsed {len(rows)} receivable rows.")
+                    st.success(f"Found {len(rows)} invoices.")
                     import pandas as pd
                     from core.money import format_inr
                     preview = pd.DataFrame([
                         {
-                            "Client":     r["client"],
+                            "Customer":   r["client"],
                             "Amount":     format_inr(r["amount"]),
                             "Date":       str(r["issue_date"]),
-                            "Terms (d)":  r["terms_days"],
+                            "Days to pay": r["terms_days"],
                             "Paid on":    str(r["paid_date"] or ""),
                         }
                         for r in rows
                     ])
                     st.dataframe(preview, use_container_width=True, hide_index=True)
-                    if st.button("✅ Import to Ledger", key="btn_csv_import", type="primary"):
+                    if st.button("✅ Add these invoices", key="btn_csv_import", type="primary"):
                         with get_session() as sess:
                             done = import_invoices(sess, rows)
                         show_import("Invoices", done)

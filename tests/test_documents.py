@@ -492,3 +492,43 @@ def test_title_buyer_and_number_on_one_line():
     doc = read("Asha Pharma   TAX INVOICE   Inv. No.:56408/Credit\nPlot 9, Surat   M/s. 1032=Apex Medical   Date:25/11/2022\n")
     assert (doc.kind, doc.fields["invoice_no"], doc.fields["client"], doc.fields["issue_date"]) == \
         ("invoice", "56408", "Apex Medical", "2022-11-25")
+
+
+# ── Customers already in the ledger ───────────────────────────────────
+
+KNOWN = ["Lakshmi Medical Stores", "Metro Interiors", "Apex Builders", "Apex Builders North", "Raj"]
+
+
+@pytest.mark.parametrize("page,name", [
+    ("ASHA PHARMA   LAKSHMI MEDICAL STORES,(VA\n", "Lakshmi Medical Stores"),
+    ("LAKSHM1MEDICALSTORE[V.R]   PAN No.", "Lakshmi Medical Stores"),      # misread, and no spaces
+    ("M/s Lakshmi Medical", "Lakshmi Medical Stores"),
+    ("To Apex Builders North, Pune", "Apex Builders North"),
+    ("To Apex Builders, Pune", "Apex Builders"),
+    ("Metro Interiors   Apex Builders", None),                              # two customers: do not choose
+    ("Raj Kumar Traders", None),                                            # too short to be sure
+    ("Lakshmi Hardware", None),
+    ("", None),
+])
+def test_known_customer_is_found_without_a_label(page, name):
+    from data.documents import match_client
+    assert match_client(page, KNOWN) == name
+
+
+# The tax table of a common Indian billing program, with made-up amounts
+TABLE = "Tax Type   Amount   CGST   SGST   IGST Net Amt.   Amount Discount   CNNo. Others\n"
+
+
+@pytest.mark.parametrize("rows,amount", [
+    ("GST 12%   1000.00   60.00   60.00   0.00   1120.00   1010.00 10.00   60.00+60.00   0.00 1120.00", 1120),
+    ("GST 12.00%   1103.58   66.21   66.21   0.00   1236.00\n"
+     "GST 18.00%   2092.89   188.36   188.36   0.00   2469.61   3261.70   0.00 3706.00", 3706),
+    ("GST 12%   1000.00   60.00   60.00   0.00   1120.00   0.00 1130.00", None),       # does not match the sum
+    ("GST 12%   1000.00   66.00   60.00   0.00   1120.00   0.00 1120.00", None),       # a misread tax amount
+])
+def test_total_from_a_tax_table_that_adds_up(rows, amount):
+    assert read_invoice("a.txt", f"TAX INVOICE\n{TABLE}{rows}\n".encode()).fields.get("amount") == amount
+
+
+def test_a_phone_number_is_never_a_total():
+    assert "amount" not in read_invoice("a.txt", b"TAX INVOICE\nNet Amount PHONE 9800000001,9811111112\n").fields

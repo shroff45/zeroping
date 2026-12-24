@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from core.schemas import AnalysisResult
 from core.money import format_inr
+from core.words import RISK
 
 
 # ─────────────────────────────────────────────────────────────
@@ -85,10 +86,10 @@ def dashboard_messages(result: AnalysisResult) -> list[dict]:
         apex_block = (
             f"{apex.client}: "
             f"{format_inr(apex.invoice_amount)}, "
-            f"{apex.days_since_issue} days since the invoice; {apex.why}"
+            f"{apex.days_overdue} days overdue; {apex.why}"
         )
     else:
-        apex_block = "No anomalous client detected."
+        apex_block = "None."
 
     if scheduled:
         scheduled_block = (
@@ -107,12 +108,12 @@ def dashboard_messages(result: AnalysisResult) -> list[dict]:
     )
 
     user = (
-        f"Risk level: {risk_level} ({risk_score}/100)\n"
-        f"Runway: {runway_days} days\n"
-        f"Crossover: {crossover}\n"
-        f"Minimum balance: {min_balance} on day {min_balance_day}\n\n"
-        f"Anomaly detail: {apex_block}\n"
-        f"Payment constraint: {scheduled_block}\n\n"
+        f"Risk: {RISK[risk_level].lower()} ({risk_score}/100, higher is safer)\n"
+        f"Cash will last: {runway_days} days\n"
+        f"Cash runs out: {crossover}\n"
+        f"Lowest balance: {min_balance} on day {min_balance_day}\n\n"
+        f"Unusually late customer: {apex_block}\n"
+        f"Bill that cannot be paid: {scheduled_block}\n\n"
         "Write:\n"
         "- headline\n"
         "- finding_1\n"

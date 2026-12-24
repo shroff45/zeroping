@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from core.schemas import AnalysisResult
 from core.money import format_inr
+from core.words import RISK
 
 
 def dashboard_fallback(result: AnalysisResult) -> dict:
@@ -45,16 +46,15 @@ def dashboard_fallback(result: AnalysisResult) -> dict:
     # Headline — risk level + most urgent fact
     if apex:
         headline = (
-            f"Cash runway is {liq.runway_days:.0f} days and risk is "
-            f"{liq.risk_level} — {apex.client} has not paid "
+            f"Your cash will last about {liq.runway_days:.0f} days and your risk is "
+            f"{RISK[liq.risk_level].lower()}. {apex.client} has not paid "
             f"{format_inr(apex.invoice_amount)} in "
             f"{apex.days_since_issue} days."
         )
     else:
         headline = (
-            f"Cash runway is {liq.runway_days:.0f} days. "
-            f"Risk level is {liq.risk_level}. "
-            f"Review overdue invoices immediately."
+            f"Your cash will last about {liq.runway_days:.0f} days "
+            f"and your risk is {RISK[liq.risk_level].lower()}."
         )
 
     # Finding 1 — anomaly detail
@@ -65,24 +65,23 @@ def dashboard_fallback(result: AnalysisResult) -> dict:
         )
     else:
         finding_1 = (
-            f"No single anomalous client detected. "
-            f"DSO is {liq.dso_days:.0f} days — "
-            f"review all open invoices for collection priority."
+            f"No customer is unusually late. "
+            f"On average, customers take about {liq.dso_days:.0f} days to pay you."
         )
 
     # Finding 2 — projection / crossover
     if proj.crossover_day is not None:
         finding_2 = (
-            f"If no collections arrive, cash goes negative on "
-            f"Day {proj.crossover_day}. "
-            f"Minimum balance over 90 days is "
-            f"{format_inr(proj.min_balance)} on Day {proj.min_balance_day}."
+            f"If late customers do not pay, your cash runs out on "
+            f"day {proj.crossover_day}. "
+            f"The lowest point in the next 90 days is "
+            f"{format_inr(proj.min_balance)} on day {proj.min_balance_day}."
         )
     else:
         finding_2 = (
-            f"No cash crossover within 90 days under the baseline. "
-            f"Day 30 balance: {format_inr(proj.day30)}. "
-            f"Day 90 balance: {format_inr(proj.day90)}."
+            f"Your cash is expected to last at least 90 days. "
+            f"It should be about {format_inr(proj.day30)} on day 30 "
+            f"and {format_inr(proj.day90)} on day 90."
         )
 
     # Finding 3 — payments situation

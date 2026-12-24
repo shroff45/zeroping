@@ -25,6 +25,7 @@ import requests
 from core.config import OLLAMA_TIMEOUT
 from core.money import d_sum, format_inr
 from core.schemas import AnalysisResult
+from core.words import RISK
 from llm.backend import OllamaBackend
 from llm.grounding import build_allowlist, extract_numbers, is_grounded
 from mcp.executor import MCPToolExecutor
@@ -220,8 +221,9 @@ class AgenticBackend:
         if not is_grounded(answer, allowed)[0]:
             return False
         try:
-            from llm.message_check import check_answer
-            return not check_answer(answer, self._amounts_by_client())
+            from llm.message_check import check_answer, wrong_days_late
+            overdue = {a.days_overdue for a in self.result.anomalies.anomalies}
+            return not (check_answer(answer, self._amounts_by_client()) or wrong_days_late(answer, overdue))
         except Exception:
             return False        # an answer that cannot be checked is not shown
 
@@ -276,9 +278,9 @@ class AgenticBackend:
 
         if tool_name == "get_liquidity_score":
             return (
-                f"Risk level is {result['risk_level']} with score {result['risk_score']}/100. "
-                f"Cash runway is {result['runway_days']:.0f} days. "
-                f"DSO is {result['dso_days']:.0f} days, CCC is {result['ccc_days']:.0f} days."
+                f"Your cash will last about {result['runway_days']:.0f} days. "
+                f"Your risk level is {RISK[result['risk_level']].lower()} ({result['risk_score']}/100, higher is safer). "
+                f"Customers take about {result['dso_days']:.0f} days to pay you."
             )
 
         if tool_name == "get_anomalous_invoices":
@@ -287,22 +289,22 @@ class AgenticBackend:
             invoices = result.get("invoices", [])
             anomalous = [i for i in invoices if i["severity"] == "ANOMALY"]
             if not anomalous:
-                return "No anomalous invoices detected. All AR is within normal payment patterns."
+                return "No customer is unusually late."
             top = anomalous[0]
             return (
                 f"{top['client']} has not paid {top['amount_fmt']} "
-                f"in {top['days_since_issue']} days — {top['why']}."
+                f"in {top['days_since_issue']} days: {top['why']}."
             )
 
         if tool_name == "get_cashflow_projection":
             co = result.get("crossover_day")
             if co:
                 return (
-                    f"Cash goes negative on Day {co} under the do-nothing baseline. "
-                    f"Minimum balance is {result['min_balance_fmt']} on Day {result['min_balance_day']}."
+                    f"If late customers do not pay, your cash runs out on day {co}. "
+                    f"The lowest point is {result['min_balance_fmt']} on Day {result['min_balance_day']}."
                 )
             return (
-                f"No cash crossover within 90 days. "
+                f"Your cash is expected to last at least 90 days. "
                 f"Day 30: {result['day30_fmt']}, Day 90: {result['day90_fmt']}."
             )
 
@@ -311,23 +313,23 @@ class AgenticBackend:
             pay_now   = [d for d in decisions if d["action"] == "PAY_NOW"]
             scheduled = [d for d in decisions if d["action"] == "SCHEDULED"]
             return (
-                f"Spendable cash: {result['spendable_fmt']}. "
+                f"You can safely spend {result['spendable_fmt']} now. "
                 f"{len(pay_now)} bill(s) can be paid now. "
-                f"{len(scheduled)} bill(s) blocked on collections."
+                f"{len(scheduled)} bill(s) must wait until customers pay."
             )
 
         if tool_name == "run_what_if":
             return (
-                f"{result['scenario_label']}: risk level changes from "
-                f"{result['old_risk_level']} to {result['new_risk_level']}. "
-                f"Cash gained: {result['delta_cash_fmt']}."
+                f"{result['scenario_label']}: your risk would go from "
+                f"{RISK[result['old_risk_level']].lower()} to {RISK[result['new_risk_level']].lower()}. "
+                f"Cash you would get: {result['delta_cash_fmt']}."
             )
 
         if tool_name == "get_bankability_report":
             return (
-                f"Bankability grade: {result['grade']} ({result['score']}/100). "
-                f"Eligible for: {', '.join(result['eligible_schemes']) or 'no schemes currently'}. "
-                f"CCC is {result['ccc_days']:.0f} days."
+                f"Loan readiness grade: {result['grade']} ({result['score']}/100). "
+                f"May fit: {', '.join(result['eligible_schemes']) or 'none of the loan types right now'}. "
+                "This is a rough guide, so ask your bank."
             )
 
         if tool_name == "get_gst_calendar":
@@ -359,10 +361,10 @@ class AgenticBackend:
         if named:
             return " ".join(self._client_answer(c) for c in named)
 
-        if any(w in q for w in ("runway", "days", "cash")):
+        if any(w in q for w in ("runway", "days", "cash", "last")):
             return (
-                f"Cash runway is {liq.runway_days:.0f} days. "
-                f"Risk level is {liq.risk_level} ({liq.risk_score}/100)."
+                f"Your cash will last about {liq.runway_days:.0f} days. "
+                f"Your risk level is {RISK[liq.risk_level].lower()} ({liq.risk_score}/100, higher is safer)."
             )
 
         if any(w in q for w in ("invoice", "overdue", "client", "customer", "anomal")):
@@ -374,25 +376,24 @@ class AgenticBackend:
                     f"{top.client} has not paid {format_inr(top.invoice_amount)} "
                     f"in {top.days_since_issue} days."
                 )
-            return "No anomalous invoices detected."
+            return "No customer is unusually late."
 
         if any(w in q for w in ("crossover", "negative", "out of cash", "project")):
             if proj.crossover_day:
-                return f"Cash goes negative on Day {proj.crossover_day}."
-            return f"No cash crossover within 90 days. Day 90 balance: {format_inr(proj.day90)}."
+                return f"If late customers do not pay, your cash runs out on day {proj.crossover_day}."
+            return f"Your cash is expected to last at least 90 days. Day 90 balance: {format_inr(proj.day90)}."
 
         if any(w in q for w in ("loan", "mudra", "cgtmse", "bank", "credit")):
             return (
-                f"Bankability grade {bank.grade} ({bank.score}/100). "
-                f"CCC is {bank.ccc_days:.0f} days. "
-                f"Eligible: {', '.join(bank.eligible_schemes) or 'no schemes currently'}."
+                f"Loan readiness grade {bank.grade} ({bank.score}/100). "
+                f"May fit: {', '.join(bank.eligible_schemes) or 'none of the loan types right now'}. "
+                "This is a rough guide, so ask your bank."
             )
 
         # Default: risk summary
         return (
-            f"Risk level: {liq.risk_level} ({liq.risk_score}/100). "
-            f"Runway: {liq.runway_days:.0f} days. "
-            f"Ask Analyse first if you haven't already."
+            f"Your risk level is {RISK[liq.risk_level].lower()} ({liq.risk_score}/100, higher is safer). "
+            f"Your cash will last about {liq.runway_days:.0f} days."
         )
 
 

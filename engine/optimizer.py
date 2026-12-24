@@ -69,6 +69,7 @@ from core.schemas import (
     PaymentPlan,
 )
 from core.config import OPTIMIZER_HARD_DAYS
+from core.words import days
 from core.money import to_decimal, format_inr
 
 # Anomaly import for blocker identification
@@ -272,7 +273,7 @@ def _solve_milp(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "DEFER",
-                    reason    = "flexible — negotiate extra time, preserve runway",
+                    reason    = "can wait: ask for extra time so your cash lasts longer",
                     cash_after= None,
                 ))
 
@@ -334,7 +335,7 @@ def _greedy_fallback(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "DEFER",
-                    reason    = "flexible — negotiate extra time, preserve runway",
+                    reason    = "can wait: ask for extra time so your cash lasts longer",
                     cash_after= None,
                 ))
             elif p.amount <= (running_cash - (cash - spendable)):
@@ -344,7 +345,7 @@ def _greedy_fallback(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "PAY_NOW",
-                    reason    = f"affordable — due {p.due_date.strftime('%b %d')}",
+                    reason    = f"you can afford this, due {p.due_date.strftime('%d %b')}",
                     cash_after= round(running_cash, 2),
                 ))
             else:
@@ -353,7 +354,7 @@ def _greedy_fallback(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "DEFER",
-                    reason    = "exceeds spendable cash — defer",
+                    reason    = "more than you can safely spend now, so ask for extra time",
                     cash_after= None,
                 ))
 
@@ -365,14 +366,14 @@ def _greedy_fallback(
 
 def _pay_now_reason(days_until: int) -> str:
     if days_until < 0:
-        return "overdue — pay immediately"
+        return "overdue, pay it now"
     if days_until == 0:
         return "due today"
     if days_until <= 2:
-        return f"due in {days_until}d — pay today"
+        return f"due in {days(days_until)}, pay it today"
     if days_until <= 7:
-        return f"due in {days_until}d — pay now"
-    return f"due in {days_until}d — affordable, schedule payment"
+        return f"due in {days(days_until)}, pay it now"
+    return f"due in {days(days_until)}, and you can afford it"
 
 
 def _scheduled_reason(
@@ -389,11 +390,10 @@ def _scheduled_reason(
         blocker_client = next(iter(anomalous))
         blocker = anomalous[blocker_client]
         reason = (
-            f"blocked — collect {blocker_client} "
-            f"{format_inr(blocker.invoice_amount)} first"
+            f"collect {format_inr(blocker.invoice_amount)} from {blocker_client} first"
         )
     else:
         shortfall = payable.amount - left_to_spend
-        reason = f"shortfall {format_inr(shortfall)} — awaiting collections"
+        reason = f"{format_inr(shortfall)} short until customers pay"
 
     return reason[:90]

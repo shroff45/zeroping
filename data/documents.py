@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import calendar
 import re
+from collections.abc import Iterable
 from datetime import date
+from difflib import SequenceMatcher
 from email import message_from_bytes, policy
 from pathlib import PurePath
 
@@ -254,13 +256,14 @@ def _own_date(lines: list[str], names: str, number: str, others: str | None) -> 
 
 
 _MONEY = re.compile(r"(?<![\w.,/\-])(₹\s*|Rs\.?\s*|INR\s*)?(\d[\d,]*(?:\.\d{1,2})?)(?!\.?\d|[\w%])", re.I)
+_GROUPED = re.compile(r"(?:\d{1,9}|\d{1,3}(?:,\d{2,3})*,\d{3})(?:\.\d+)?")      # not "9800000000,9811111111"
 # What is really owed when the bill was rounded to the rupee.
 _ROUNDED = re.compile(r"\b(?:total\s+(?:amount\s+)?(?:after\s+round(?:ing|\s*off)|rounded)"
                       r"|round(?:ed|'?d)\s+(?:off\s+)?total)\b", re.I)
 _TOTAL = re.compile(
     r"\b(?:grand\s+total|nett?\s+total|nett?\.?\s+(?:payable|invoice|bill)?\s*(?:amount|amt|value|total)\b\.*|to\s+pay"
     r"|cnn(?:o|umber)\.?\s+others(?:\s+roff)?(?=\s+[1-9])"      # a common Indian billing program prints the total here
-    r"|total\s+(?:invoice\s+|order\s+)?(?:amount|value|payable)|(?:invoice|order|po)\s+(?:total|value|amount)"
+    r"|total\s+(?:invoice\s+|order\s+)?(?:amount|amt\.?|value|payable)|(?:invoice|order|po)\s+(?:total|value|amount)"
     r"|(?:amount|net)\s+payable|(?:amount|balance)\s+due)\b", re.I)
 _SHORT_TOTAL = re.compile(r"(?:^|\s{3,})am(?:oun)?t\.?\s*:", re.I)        # "Amt.:1082.00 /DBT"
 _PLAIN_TOTAL = re.compile(r"^\W*total\b", re.I)
@@ -268,7 +271,7 @@ _NOT_TOTAL = re.compile(
     r"sub\s*-?\s*total|taxable|before|excl|words|discount|advance|\bpaid\b|\b(?:gst|tax)\s+(?:total|amount)"
     r"|total\s+in(?:cluded|cl\.?)?\s+(?:of\s+)?gst|total\s+(?:sales?\s+)?(?:item|qty)"
     r"|total\s+(?:[csi]?gst|tax|qty|quantity|items?|nos|weight|pieces)\b|\d\s*(?:lakhs?|lacs?|crores?|cr(?!\.?\s*note))\b", re.I)
-_FOREIGN = re.compile(r"[$€£]|\b(?:USD|EUR|GBP|AED)\b")
+_FOREIGN = re.compile(r"(?<!\w)[$€£]\s?\d|\d\s?[€£]|\b(?:USD|EUR|GBP|AED)\b")
 
 
 def _amounts(lines: list[str]) -> list[float]:
@@ -284,7 +287,7 @@ def _amounts(lines: list[str]) -> list[float]:
             rest = line[m.end():]
             if not re.search(r"\d", rest) and i + 1 < len(lines) and _MONEY.fullmatch(lines[i + 1].strip()):
                 rest = lines[i + 1].strip()
-            money = _MONEY.findall(rest)
+            money = [(sign, n) for sign, n in _MONEY.findall(rest) if _GROUPED.fullmatch(n)]
             # In "Total 4 Nos Rs. 1,85,000" only the second number is written as money.
             marked = [n for sign, n in money if sign] or [n for _, n in money if "," in n or "." in n] \
                 or [n for _, n in money if label is not _PLAIN_TOTAL or (len(money) == 1 and len(n) > 3)]      # "Total 2" counts items
@@ -294,6 +297,29 @@ def _amounts(lines: list[str]) -> list[float]:
         if found:
             return found
     return []
+
+
+_TAX_ROW = re.compile(r"^\W*(?:[CSI]?GST|IGST)\s*\d{1,2}(?:\.\d+)?\s*%\s+(.*)", re.I)
+
+
+def _tax_table_total(lines: list[str]) -> list[float]:
+    """
+    The printed total of a bill whose tax table reads "GST 12%  taxable  CGST  SGST  IGST  net ...".
+    Used only when every row adds up and a total matching their sum ends one of them.
+    """
+    net, printed = 0.0, set()
+    for line in lines:
+        row = _TAX_ROW.match(line)
+        if not row:
+            continue
+        numbers = [float(n.replace(",", "")) for n in re.findall(r"(?<![\d.,])\d[\d,]*\.\d{2}(?![\d.])", row[1])]
+        if len(numbers) < 5 or abs(sum(numbers[:4]) - numbers[4]) > 0.05:
+            return []
+        net += numbers[4]
+        if len(numbers) > 5:        # the bill total ends one of the rows
+            printed.add(numbers[-1])
+    close = {n for n in printed if abs(n - net) < 1}
+    return list(close) if len(close) == 1 else []
 
 
 _UNITS = {w: n for n, w in enumerate(
@@ -401,7 +427,7 @@ def _read_fields(kind: str, lines: list[str]) -> tuple[dict, list[str]]:
         labelled, worded = _amounts(lines), _in_words(lines)
         # The words settle it when a page shows several totals, such as one before rounding.
         agreed = [v for v in worded if any(abs(v - x) < 1 for x in labelled)]
-        put("amount", "total amount", agreed or [*labelled, *worded])
+        put("amount", "total amount", agreed or [*labelled, *worded] or _tax_table_total(lines))
     if kind == "invoice":
         put("issue_date", "invoice date", _own_date(lines, "invoice|bill|inv", _INVOICE_NO, r"p\.?o|order"))
     if kind != "delivery_proof":
@@ -465,3 +491,51 @@ def _only_date(lines: list[str]) -> str | None:
                     return None
                 found.add(day)
     return found.pop().isoformat() if len(found) == 1 else None
+
+
+# ── Customers already in the ledger ───────────────────────────────────
+
+_COMPANY_ENDING = re.compile(r"(?:\s+(?:stores?|pvt\.?|private|ltd\.?|limited|llp|co\.?|company|and|&))+\s*$", re.I)
+
+
+def _core_name(name: str) -> str:
+    """The name without "Pvt Ltd" or "Stores", which bills often drop. Kept whole if one word would be left."""
+    short = _COMPANY_ENDING.sub("", name)
+    return _letters(short) if len(short.split()) >= 2 else _letters(name)
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.casefold())
+
+
+def match_client(text: str, known: Iterable[str]) -> str | None:
+    """
+    The one ledger customer named on the page, allowing for a few misread letters.
+    None if no name is close enough, or if two are.
+    """
+    cells = [c for line in _split(text)[:60] for c in map(_letters, _CELLS.split(line)) if c]
+    scores: dict[str, float] = {}
+    for name in dict.fromkeys(known):
+        want = _core_name(name)
+        if len(want) < 5:
+            continue            # a short name turns up inside other words
+        best = 0.0
+        for cell in cells:
+            if want in cell:
+                best = 1.0
+                break
+            for i in range(max(1, len(cell) - len(want) + 1)):
+                best = max(best, SequenceMatcher(None, want, cell[i:i + len(want)], autojunk=False).ratio())
+        if best >= 0.88:
+            scores[name] = best
+    if not scores:
+        return None
+    first, *rest = sorted(scores, key=scores.get, reverse=True)
+    # "Apex Builders" is inside "Apex Builders North", so the longer exact name wins.
+    if rest and scores[rest[0]] >= scores[first] - 0.05:
+        exact = [n for n, v in scores.items() if v == 1.0]
+        longest = max(exact, key=lambda n: len(_core_name(n)), default=None)
+        if longest and all(_core_name(n) in _core_name(longest) for n in scores):
+            return longest
+        return None
+    return first

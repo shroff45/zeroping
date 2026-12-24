@@ -101,6 +101,10 @@ def delete_bill(session: Session, bill_id: int) -> None:
 
 # ── Invoices ──────────────────────────────────────────────────────────
 
+def client_names(session: Session) -> list[str]:
+    return [r[0] for r in session.execute(sa.text("SELECT name FROM clients ORDER BY name"))]
+
+
 def open_invoices(session: Session) -> list[OpenInvoice]:
     rows = session.execute(sa.text(
         "SELECT r.id, c.name, r.amount, r.issue_date FROM receivables r "
