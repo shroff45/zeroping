@@ -110,7 +110,7 @@ def load_snapshot(session: Session, today: date | None = None) -> CompanySnapsho
 
     # ── Monthly history ───────────────────────────────────────────
     monthly_rows = session.execute(sa.text("""
-        SELECT month, net_flow
+        SELECT month, net_flow, money_in
         FROM   monthly_history
         ORDER  BY month ASC
     """)).fetchall()
@@ -119,6 +119,7 @@ def load_snapshot(session: Session, today: date | None = None) -> CompanySnapsho
         MonthlyNet(
             month=row[0],
             net_flow=float(row[1]),
+            money_in=None if row[2] is None else float(row[2]),
         )
         for row in monthly_rows
     )

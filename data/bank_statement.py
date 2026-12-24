@@ -215,6 +215,17 @@ def _aggregate_monthly(rows: list[TxnRow]) -> dict[str, Decimal]:
     return monthly
 
 
+def _aggregate_money_in(rows: list[TxnRow]) -> dict[str, Decimal]:
+    """
+    Money received per month. The first row is left out: with no earlier
+    balance to compare, it may be a debit or the opening balance.
+    """
+    received = {row.txn_date.strftime("%Y-%m"): Decimal("0") for row in rows}
+    for row in rows[1:]:
+        received[row.txn_date.strftime("%Y-%m")] += row.credit
+    return received
+
+
 # ── Public API ────────────────────────────────────────────────────────
 
 def parse_bank_statement(
@@ -230,6 +241,7 @@ def parse_bank_statement(
           "transactions":    int,           # rows parsed
           "months":          int,           # distinct months
           "monthly_flows":   {month: float},
+          "money_in":        {month: float},
           "closing_balance": float | None,  # last balance seen
           "date_range":      (str, str) | None,
         }
@@ -268,6 +280,7 @@ def parse_bank_statement(
         "transactions":    len(rows),
         "months":          len(monthly),
         "monthly_flows":   {k: float(v) for k, v in monthly.items()},
+        "money_in":        {k: float(v) for k, v in _aggregate_money_in(rows).items()},
         "closing_balance": float(closing) if closing is not None else None,
         "date_range":      (first_date, last_date) if first_date else None,
     }
@@ -298,17 +311,20 @@ def update_db_from_statement(
 
     try:
         monthly_flows = summary.get("monthly_flows", {})
+        money_in = summary.get("money_in", {})
         for month, net_flow in monthly_flows.items():
             try:
                 # SQLite UPSERT: INSERT OR REPLACE (monthly.month is PRIMARY KEY)
                 session.execute(
                     sa.text("""
-                        INSERT INTO monthly_history (month, net_flow)
-                        VALUES (:month, :net_flow)
+                        INSERT INTO monthly_history (month, net_flow, money_in)
+                        VALUES (:month, :net_flow, :money_in)
                         ON CONFLICT(month) DO UPDATE SET
-                            net_flow = excluded.net_flow
+                            net_flow = excluded.net_flow,
+                            money_in = excluded.money_in
                     """),
-                    {"month": month, "net_flow": str(net_flow)},
+                    {"month": month, "net_flow": str(net_flow),
+                     "money_in": None if month not in money_in else str(money_in[month])},
                 )
                 months_updated += 1
             except Exception as e:

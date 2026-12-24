@@ -47,6 +47,9 @@ def _upgrade(engine: sa.Engine) -> None:
         if "paid_date" not in (columns_of("payables") or {"paid_date"}):
             conn.execute(sa.text("ALTER TABLE payables ADD COLUMN paid_date TEXT"))
 
+        if "money_in" not in (columns_of("monthly_history") or {"money_in"}):
+            conn.execute(sa.text("ALTER TABLE monthly_history ADD COLUMN money_in TEXT"))
+
         columns = columns_of("company")
         if not columns or "monthly_costs" in columns:
             return

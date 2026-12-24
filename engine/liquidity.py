@@ -26,8 +26,8 @@
 #   score <  25  → CRITICAL
 #
 # GATES:
-#   G01: risk_level == "CRITICAL"
-#   G02: risk_score < 25
+#   G01: risk_level == "HIGH"
+#   G02: 25 <= risk_score < 50
 #   G03: runway_days between 11 and 22 (tuned per seed cash)
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from core.schemas import CompanySnapshot, AnomalyResult, LiquidityResult
 from core.config import (
     MIN_CASH_BUFFER,
     WEIGHT_RUNWAY, WEIGHT_RQ, WEIGHT_QR, WEIGHT_DSO,
-    RUNWAY_SCORE_CAP, DSO_SCORE_CAP,
+    RUNWAY_SCORE_CAP, DSO_SCORE_CAP, DSO_MONTHS,
 )
 from core.money import to_decimal, safe_divide, d_sum
 
@@ -91,13 +91,17 @@ def score_liquidity(
         quick_ratio = float(safe_divide(numerator, liabilities, default=Decimal("0")))
 
         # ── DSO: Days Sales Outstanding ───────────────────────────
-        # DSO = (total_ar / total_monthly_ar) × 30
-        # approximate total_monthly_ar from average monthly net flow inflow
-        monthly_nets = [to_decimal(m.net_flow) for m in snap.monthly_history]
-        pos_nets     = [n for n in monthly_nets if n > Decimal("0")]
-        if pos_nets:
-            avg_monthly_inflow = d_sum(pos_nets) / Decimal(len(pos_nets))
-            dso_days = float(safe_divide(total_ar, avg_monthly_inflow, Decimal("0")) * Decimal("30"))
+        # DSO = (total_ar / average monthly money in) × 30
+        # Money received stands in for sales. The current month is left out
+        # because it is not finished.
+        this_month = snap.as_of.strftime("%Y-%m")
+        received = [
+            to_decimal(m.money_in) for m in snap.monthly_history
+            if m.money_in is not None and m.month < this_month
+        ][-DSO_MONTHS:]
+        avg_money_in = safe_divide(d_sum(received), Decimal(len(received)), Decimal("0"))
+        if avg_money_in > 0:
+            dso_days = float(total_ar / avg_money_in * Decimal("30"))
         else:
             # No usable history: average age of open invoices, weighted by amount
             aged = d_sum(

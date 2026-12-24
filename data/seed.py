@@ -15,8 +15,8 @@ SCENARIO: Priya Designs, Bengaluru.
              + Sharma Timber (₹35k, Jul 28) + GST (₹28k, Aug 20)
 
 GATES TARGETED:
-  G01: risk_level == CRITICAL
-  G02: risk_score < 25
+  G01: risk_level == HIGH
+  G02: 25 <= risk_score < 50
   G03: runway_days in [11, 12]  (67000 / 5500_daily_burn ≈ 12.2)
   G04: Apex ANOMALY
   G05: Apex t_score > t_anomaly threshold
@@ -103,7 +103,8 @@ def seed() -> None:
         );
         CREATE TABLE monthly_history (
             month    TEXT PRIMARY KEY,
-            net_flow TEXT NOT NULL
+            net_flow TEXT NOT NULL,
+            money_in TEXT
         );
     """)
 
@@ -197,9 +198,11 @@ def seed() -> None:
         ("2026-05", "-5000.0"),
         ("2026-06", "-12000.0"),
     ]
+    # Money in = net flow + the 1,69,500 of monthly costs
     for month, net in monthly:
         conn.execute(
-            "INSERT INTO monthly_history VALUES (?,?)", (month, net)
+            "INSERT INTO monthly_history VALUES (?,?,?)",
+            (month, net, str(float(net) + 169500))
         )
 
     conn.commit()

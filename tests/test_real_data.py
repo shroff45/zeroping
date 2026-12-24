@@ -231,3 +231,44 @@ def test_uploaded_csv_can_be_read_again():
     upload = BytesIO(b"client,amount,date\nRavi Stores,85000,01/12/2026\n")
     assert parse_csv(upload) == parse_csv(upload)
     assert len(parse_csv(upload)[0]) == 1
+
+
+# ── Average collection time (DSO) ─────────────────────────────────────
+
+def _months(*received):
+    return tuple({"month": f"2026-{i:02d}", "net_flow": 100.0, "money_in": m}
+                 for i, m in enumerate(received, 1))
+
+
+def _dso(**changes):
+    owed = (Receivable(client="C", amount=60_000.0, issue_date=date(2026, 6, 28)),)
+    return run_pipeline(_snap(as_of=date(2026, 7, 18), receivables=owed, **changes)).liquidity.dso_days
+
+
+def test_collection_time_compares_money_owed_with_money_received():
+    assert _dso(monthly_history=_months(40_000.0, 80_000.0)) == 30
+
+
+def test_unfinished_and_old_months_do_not_distort_collection_time():
+    history = ({"month": "2025-12", "net_flow": 0.0, "money_in": 9e6},) + _months(*[60_000.0] * 6, 5.0)
+    assert _dso(monthly_history=history) == 30
+
+
+def test_net_flow_alone_is_never_treated_as_sales():
+    """Without money-in figures, use the age of open invoices."""
+    assert _dso(monthly_history=({"month": "2026-06", "net_flow": 10.0},)) == 20
+
+
+def test_statement_money_in_reaches_the_snapshot(ledger):
+    from core.repository import load_snapshot
+    from data.bank_statement import _aggregate_money_in, _aggregate_monthly, _parse_transactions, update_db_from_statement
+    rows = _parse_transactions(
+        "01/11/2026 OPENING 50,000.00 50,000.00\n"
+        "05/11/2026 RECEIVED 20,000.00 70,000.00\n"
+        "09/11/2026 RENT 15,000.00 55,000.00\n")
+    assert _aggregate_money_in(rows) == {"2026-11": 20_000}
+    with db.get_session() as s:
+        update_db_from_statement(s, {
+            "monthly_flows": _aggregate_monthly(rows), "money_in": _aggregate_money_in(rows)})
+        [m] = [m for m in load_snapshot(s).monthly_history if m.month == "2026-11"]
+    assert m.money_in == 20_000

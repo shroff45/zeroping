@@ -55,20 +55,18 @@ def allowed(result):
 
 # ── G01-G03: Liquidity ────────────────────────────────────────────────
 
-def test_G01_risk_level_critical(result):
-    """G01: Risk level must be CRITICAL for demo scenario."""
-    assert result.liquidity.risk_level == "CRITICAL", (
-        f"Expected CRITICAL, got {result.liquidity.risk_level}. "
-        "Tune seed cash_balance or monthly_history."
-    )
+# G01 and G02 expected CRITICAL (score 20) until DSO was corrected. That score
+# relied on a DSO of 444 days, which divided by net cash flow instead of money in.
+
+def test_G01_risk_level_high(result):
+    """G01: The demo business is at HIGH risk."""
+    assert result.liquidity.risk_level == "HIGH"
+    assert result.liquidity.dso_days == pytest.approx(39.5, abs=0.1)
 
 
-def test_G02_risk_score_below_25(result):
-    """G02: Risk score < 25 (CRITICAL threshold)."""
-    assert result.liquidity.risk_score < 25, (
-        f"Score {result.liquidity.risk_score} ≥ 25. "
-        "Tune seed to lower the score."
-    )
+def test_G02_risk_score_in_high_band(result):
+    """G02: Risk score sits in the HIGH band (25 to 49)."""
+    assert 25 <= result.liquidity.risk_score < 50
 
 
 def test_G03_runway_range(result):

@@ -47,6 +47,7 @@ RISK_WEIGHTS = {
 
 # Runway score cap: RUNWAY_SCORE_CAP days = 100 score points
 RUNWAY_SCORE_CAP = 60   # 60 days runway → perfect runway score
+DSO_MONTHS       = 6    # recent complete months averaged for DSO
 DSO_SCORE_CAP    = 90   # DSO >= 90 days → 0 score points
 
 # ── SCORING BUCKETS ──────────────────────────────────────────────────

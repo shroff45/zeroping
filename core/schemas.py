@@ -43,6 +43,7 @@ class PaymentRecord(_Frozen):
 class MonthlyNet(_Frozen):
     month: str      # "2026-02"
     net_flow: float
+    money_in: float | None = Field(default=None, ge=0)   # None = not recorded
 
 
 class RecurringOutflow(_Frozen):
@@ -253,11 +254,11 @@ def make_fixture_snapshot() -> CompanySnapshot:
             PaymentRecord(client="Metro Interiors", days_to_pay=35),
         ),
         monthly_history=(
-            MonthlyNet(month="2026-01", net_flow=22_000.0),
-            MonthlyNet(month="2026-02", net_flow=18_000.0),
-            MonthlyNet(month="2026-03", net_flow=15_000.0),
-            MonthlyNet(month="2026-04", net_flow=8_000.0),
-            MonthlyNet(month="2026-05", net_flow=-5_000.0),
-            MonthlyNet(month="2026-06", net_flow=-12_000.0),
+            MonthlyNet(month="2026-01", net_flow=22_000.0, money_in=191_500.0),
+            MonthlyNet(month="2026-02", net_flow=18_000.0, money_in=187_500.0),
+            MonthlyNet(month="2026-03", net_flow=15_000.0, money_in=184_500.0),
+            MonthlyNet(month="2026-04", net_flow=8_000.0, money_in=177_500.0),
+            MonthlyNet(month="2026-05", net_flow=-5_000.0, money_in=164_500.0),
+            MonthlyNet(month="2026-06", net_flow=-12_000.0, money_in=157_500.0),
         ),
     )
