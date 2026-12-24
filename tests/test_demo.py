@@ -113,5 +113,6 @@ def test_demo_works_beside_a_real_ledger(app):
         start_own_ledger(s, "My Shop", 5000.0, [("Rent", 1000.0, 1)])
     click(app, "btn_demo")
     assert "Priya Designs" in text(app) and "made-up business" in text(app)
-    app.button(key="btn_analyse").click().run()
-    assert not app.exception and "Guided demo" not in text(app)
+    click(app, "demo_leave")
+    click(app, "btn_analyse")
+    assert "Guided demo" not in text(app) and "Priya Designs" not in text(app)

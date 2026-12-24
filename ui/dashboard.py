@@ -1,40 +1,236 @@
 # ui/dashboard.py
-# B15.2 — Dashboard tab renderer
+# B15.2 — Dashboard page, and the "More" page behind the menu button
 # Owner: Rishil
 # Deps: B05, ui/styles.py, core/money.py
 #
 # RULES:
-#   - Render only. No computation. No DB access. No LLM calls.
-#   - All numbers come from AnalysisResult passed in.
-#   - Typewriter effect on headline only (not findings — too slow).
-#   - Fallback badge shown when narrative came from fallback.
-#   - "One collection changes everything" box is pre-computed
-#     from engine outputs — not LLM-generated.
+#   - Render only. No DB access. No LLM calls. Money comes from the engines.
+#   - Names typed or imported by the owner are escaped before they go into HTML.
+#   - The "if they pay" figures re-run the real engines — never LLM-generated.
 
 from __future__ import annotations
 
-import time
+import calendar
+from base64 import b64encode
+from datetime import date, datetime, timedelta
+from html import escape
 
 import streamlit as st
 
 from core.config import CRITICAL_RUNWAY_DAYS, WEIGHT_DSO, WEIGHT_QR, WEIGHT_RQ, WEIGHT_RUNWAY
-from core.schemas import AnalysisResult
+from core.schemas import AnalysisResult, Anomaly, WhatIfResult
 from core.money import format_inr
-from core.words import GST, RISK, SCORES, days
+from core.words import GST, SCORES, days
+from ui import shell
 from ui.styles import risk_badge_html
 
+RANGES = {"1W": 7, "2W": 14, "1M": 30, "2M": 60, "3M": 90}
 
-def render(result: AnalysisResult, narrative: dict | None) -> None:
-    """
-    Render the dashboard tab.
-    narrative: dict with keys headline/finding_1-3/action
-               or None if analysis not yet run.
-    """
 
-    liq  = result.liquidity
-    proj = result.projection
+def render(result: AnalysisResult) -> None:
+    """The dashboard: how long the cash lasts, and what to do about it."""
+    from engine.what_if import what_if_scenario
 
-    # ── Hero risk badge ───────────────────────────────────────
+    snap = result.snapshot
+    late = next((a for a in result.anomalies.anomalies if a.severity == "ANOMALY"), None)
+    paid = what_if_scenario(snap, late.client) if late else None
+
+    left, right = st.columns([10, 23], gap="medium")
+    with left:
+        st.html(COVER)
+    with right:
+        _top_line(snap.company_name, snap.as_of)
+        _cash_card(result, late, paid)
+        st.html(_snapshot_html(result))
+
+    quote, priorities, month = st.columns([10, 15, 13], gap="large")
+    with quote:
+        _next_step(late, paid)
+    with priorities:
+        with st.container(key="priorities_head", horizontal=True, horizontal_alignment="distribute"):
+            st.html('<div class="eyebrow">Top priorities</div>')
+            st.button("See all", key="dash_see_all", type="tertiary", on_click=shell.go, args=("bills",))
+        st.html(_priorities_html(_priorities(result)))
+    with month:
+        st.html(_calendar_html(snap.as_of, [(d.due_date, d.payee) for d in result.payments.decisions]))
+
+    with st.container(key="quick"):
+        title, *cells = st.columns([5, 9, 9, 9, 9], vertical_alignment="center")
+        title.html('<div class="eyebrow">Quick actions</div>')
+        for cell, (key, label, icon, page) in zip(cells, (
+            ("invoice", "Add invoice", ":material/description:", "invoices"),
+            ("bill", "Add bill", ":material/receipt_long:", "bills"),
+            ("reminder", "Read reminder", ":material/mail:", "recovery"),
+            ("claim", "Claim file", ":material/folder_check:", "recovery"),
+        )):
+            cell.button(label, icon=icon, key=f"quick_{key}", on_click=shell.go, args=(page,),
+                        width="stretch")
+
+
+# ── Dashboard pieces ──────────────────────────────────────────────
+
+COVER = """<div class="cover"><div class="brand">LedgeAI &nbsp;—✦</div><h1>Cash<br>Flow</h1>
+<div class="planner">Planner</div><div class="cover-row"><p>Get paid<br>on time.<br>Keep your<br>cash safe.</p>
+<div class="arch"><div></div></div></div></div>"""
+
+
+def _top_line(company: str, as_of: date) -> None:
+    hour = datetime.now().hour
+    hello = "Good morning" if hour < 12 else "Good afternoon" if hour < 17 else "Good evening"
+    with st.container(key="top_line", horizontal=True, vertical_alignment="center"):
+        st.html(f'<div class="top-line"><span class="eyebrow"><i>✦</i> {hello}, {escape(company)}</span>'
+                f'<span class="date">{as_of:%d %B %Y}<small>{as_of:%A}</small></span></div>')
+        st.button("", icon=":material/menu:", key="dash_menu", help="Settings, AI summary, GST dates and loan check",
+                  on_click=shell.go, args=(shell.MORE,))
+
+
+def _cash_card(result: AnalysisResult, late: Anomaly | None, paid: WhatIfResult | None) -> None:
+    from engine.what_if import balance_if_paid
+    snap = result.snapshot
+    with st.container(key="cash_card"):
+        chosen = RANGES[st.session_state.get("cash_range") or "3M"]
+        aside = (f"{days(paid.new_runway_days)} if {escape(late.client)}<br>pays {format_inr(paid.delta_cash)}"
+                 if late else "No customer is<br>unusually late")
+        if_paid = balance_if_paid(snap, late.client) if late else ()
+        st.html(f'<div class="cash-top"><div><div class="eyebrow">Cash will last</div>'
+                f'<div class="big" title="Days before your cash falls to the safety buffer">'
+                f'{days(result.liquidity.runway_days)}</div></div><div class="aside">{aside}</div></div>'
+                + _chart_html(result.projection.daily_expected[:chosen], if_paid[:chosen], snap.as_of,
+                              result.projection.crossover_day, late.client if late else ""))
+        st.segmented_control("How far ahead", list(RANGES), default="3M", key="cash_range",
+                             label_visibility="collapsed")
+
+
+def _chart_html(now: tuple[float, ...], paid: tuple[float, ...], as_of: date,
+                runs_out: int | None, client: str) -> str:
+    """The expected balance as a line, with a dotted line for what a payment would change."""
+    w, h, pad = 750, 128, 10
+    low, high = min(0.0, *now, *paid), max(0.0, *now, *paid)
+    span = (high - low) or 1.0
+
+    def y(v: float) -> float:
+        return pad + (high - v) * (h - 2 * pad) / span
+
+    def line(values: tuple[float, ...]) -> str:
+        points = [(i * w / (len(values) - 1), y(v)) for i, v in enumerate(values)]
+        path = f"M{points[0][0]:.1f} {points[0][1]:.1f}"
+        for (x1, y1), (x2, y2) in zip(points, points[1:]):
+            mid = (x1 + x2) / 2
+            path += f"C{mid:.1f} {y1:.1f} {mid:.1f} {y2:.1f} {x2:.1f} {y2:.1f}"
+        return path
+
+    # Streamlit removes inline <svg>, so the lines are an image and the words are HTML on top
+    lines = [f'<path fill="url(#f)" d="{line(now)}V{h}H0Z"/>',
+             f'<path stroke="#fff" stroke-opacity=".2" d="M0 {y(0):.1f}H{w}"/>']
+    words = []
+    if paid:
+        name = escape(client.split()[0]) if client.split() else "they"
+        lines.append(f'<path stroke="#B9C7B6" stroke-width="1.6" stroke-dasharray="2 6" '
+                     f'stroke-linecap="round" d="{line(paid)}"/>')
+        words.append(f'<span class="end" style="right:3%;top:{y(paid[-1]) / h * 100:.0f}%">If {name} pays</span>')
+    lines.append(f'<path stroke="#E3BD9E" stroke-width="2.2" d="{line(now)}"/>')
+    label = "Your cash stays above zero"
+    if runs_out is not None and runs_out < len(now):
+        at = float(runs_out)
+        if runs_out and now[runs_out - 1] > now[runs_out]:
+            # The curve crosses zero part way through the step down to that day
+            at += (now[runs_out - 1] / (now[runs_out - 1] - now[runs_out]) - 0.5) / 2 - 0.5
+        x = at / (len(now) - 1) * 100
+        day = f"{as_of + timedelta(days=runs_out):%d %b}"
+        label = f"Your cash runs out on {day}"
+        top = f"top:{y(0) / h * 100:.1f}%"
+        # Near the right edge the words go on the left of the dot
+        side = f"left:calc({x:.1f}% + 18px)" if x < 75 else f"right:calc({100 - x:.1f}% + 18px)"
+        words.append(f'<i style="left:{x:.1f}%;{top}"></i><span style="{side};{top}">Runs out {day}</span>')
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" fill="none">'
+           '<linearGradient id="f" x2="0" y2="1"><stop stop-color="#dcb596" stop-opacity=".42"/>'
+           f'<stop offset="1" stop-color="#dcb596" stop-opacity="0"/></linearGradient>{"".join(lines)}</svg>')
+    image = b64encode(svg.encode()).decode()
+    return (f'<div class="cash-chart"><img alt="{label}" src="data:image/svg+xml;base64,{image}">'
+            f'{"".join(words)}</div>')
+
+
+def _snapshot_html(result: AnalysisResult) -> str:
+    late = [a for a in result.anomalies.anomalies if a.days_overdue > 0]
+    owing = len({a.client for a in late})
+    bills = result.payments.decisions
+    cards = (
+        ("Cash in bank", format_inr(result.snapshot.cash_balance), "Today", "account_balance_wallet", "sage"),
+        ("Late payments", format_inr(sum(a.invoice_amount for a in late)),
+         f"{owing} customer{'s' if owing != 1 else ''} owe{'s' if owing == 1 else ''} you" if owing else "Nobody is late",
+         "schedule", "peach"),
+        ("Bills to pay", format_inr(sum(d.amount for d in bills)),
+         f"{len(bills)} bill{'s' if len(bills) != 1 else ''} by {max(d.due_date for d in bills):%d %b}" if bills else "No open bills",
+         "receipt_long", "sage"),
+        ("Safety buffer", format_inr(result.snapshot.min_buffer), "Kept aside for emergencies", "verified_user", "peach"),
+    )
+    return ('<div class="row-head"><span class="eyebrow">Money snapshot</span><span>Today</span></div><div class="snap">'
+            + "".join(f'<div class="card"><div class="eyebrow">{t}</div><b>{m}</b><small>{note}</small>'
+                      f'<i class="icon {colour}" aria-hidden="true">{mark}</i></div>' for t, m, note, mark, colour in cards) + "</div>")
+
+
+def _next_step(late: Anomaly | None, paid: WhatIfResult | None) -> None:
+    with st.container(key="next_step"):
+        if late:
+            st.html(f'<i>✦</i><p>Ask {escape(late.client)} for {format_inr(paid.delta_cash)} today. '
+                    'Your reminder is ready.</p>')
+            st.button("Read and approve", key="dash_remind", type="tertiary",
+                      on_click=shell.go, args=("recovery", late.client))
+        else:
+            st.html("<i>✦</i><p>No customer is unusually late. Keep your invoices up to date.</p>")
+            st.button("Add an invoice", key="dash_remind", type="tertiary",
+                      on_click=shell.go, args=("invoices",))
+
+
+def _priorities(result: AnalysisResult) -> list[tuple[str, float, str]]:
+    """(what to do, amount, when): unusually late customers first, then bills by due date."""
+    rows = [(f"Collect from {a.client}", a.invoice_amount, f"{days(a.days_overdue)} late")
+            for a in result.anomalies.anomalies if a.severity == "ANOMALY"]
+    words = {"PAY_NOW": "Pay {}", "SCHEDULED": "Keep money ready for {}", "DEFER": "Ask {} for more time"}
+    rows += [(words[d.action].format(d.payee), d.amount,
+              f"Was due {d.due_date:%d %b}" if d.due_date < result.snapshot.as_of else f"Due {d.due_date:%d %b}")
+             for d in sorted(result.payments.decisions, key=lambda d: d.due_date)]
+    return rows[:3]
+
+
+def _priorities_html(rows: list[tuple[str, float, str]]) -> str:
+    if not rows:
+        return '<p class="empty">Nothing needs you today.</p>'
+    top = max(amount for _, amount, _ in rows) or 1
+    return "".join(
+        f'<div class="priority"><em>{n:02d}</em><div>{escape(what)}<small>{format_inr(amount)}</small>'
+        f'<s title="Compared with the largest amount here"><u style="width:{amount / top * 100:.0f}%"></u></s></div>'
+        f'<span>{when}</span></div>' for n, (what, amount, when) in enumerate(rows, 1))
+
+
+def _calendar_html(today: date, bills: list[tuple[date, str]]) -> str:
+    due: dict[date, str] = {}
+    for day, payee in bills:
+        due[day] = f"{due[day]}, {payee}" if day in due else payee
+    cells = "".join(f"<b>{d}</b>" for d in "SMTWTFS")
+    for week in calendar.Calendar(firstweekday=6).monthdatescalendar(today.year, today.month):
+        for d in week:
+            kind = " ".join(name for name, on in (
+                ("other", d.month != today.month), ("today", d == today), ("due", d in due)) if on)
+            title = f' title="Due: {escape(due[d])}"' if d in due else ""
+            cells += f'<span class="{kind}"{title}>{d.day}</span>'
+    return (f'<div class="row-head"><span class="eyebrow">Bill calendar</span><span>{today:%B %Y}</span></div>'
+            f'<div class="month">{cells}</div>')
+
+
+# ── The "More" page ───────────────────────────────────────────────
+
+def render_more(result: AnalysisResult, narrative: dict | None) -> None:
+    """The detail behind the dashboard: AI summary, risk score, GST dates, loan check."""
+    liq = result.liquidity
+    st.markdown("### ✨ Summary")
+    if narrative:
+        with st.container(border=True):
+            _render_narrative(result, narrative)
+        with st.expander("🔍 How the AI's numbers were checked", expanded=False):
+            _render_grounding_audit(result, narrative)
+
+    st.markdown("### Risk")
     st.markdown(
         risk_badge_html(liq.risk_level, liq.risk_score),
         unsafe_allow_html=True,
@@ -44,71 +240,6 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
             f"Critical because there are fewer than {CRITICAL_RUNWAY_DAYS} days of cash "
             "above the safety buffer, whatever the score."
         )
-
-    # ── Stat cards ────────────────────────────────────────────
-    approx_cash = result.snapshot.cash_balance
-
-    c1, c2, c3, c4 = st.columns(4)
-
-    with c1:
-        st.metric(
-            label="Cash now",
-            value=format_inr(approx_cash),
-        )
-    with c2:
-        st.metric(
-            label="Your cash lasts",
-            value=days(liq.runway_days),
-            help="Days before your cash falls to the safety buffer.",
-        )
-    with c3:
-        st.metric(
-            label="Lowest point, next 90 days",
-            value=format_inr(proj.min_balance),
-            delta=f"in {days(proj.min_balance_day)}",
-            delta_color="off",
-            delta_arrow="off",
-        )
-    with c4:
-        overdue_ar = sum(
-            a.invoice_amount
-            for a in result.anomalies.anomalies
-            if a.days_overdue > 0
-        )
-        st.metric(
-            label="Late payments owed to you",
-            value=format_inr(overdue_ar),
-        )
-
-    st.divider()
-
-    # ── "One collection changes everything" box ───────────────
-    apex = next(
-        (a for a in result.anomalies.anomalies
-         if a.severity == "ANOMALY"),
-        None,
-    )
-
-    if apex:
-        with st.container(border=True):
-            _render_intervention_box(result, apex)
-
-    # ── GST Calendar ──────────────────────────────────────────
-    _render_gst_panel(result)
-
-    # ── Bankability ───────────────────────────────────────────
-    _render_bankability_panel(result)
-
-    st.divider()
-
-    # ── Narrative card ────────────────────────────────────────
-    if narrative:
-        with st.container(border=True):
-            _render_narrative(result, narrative)
-    else:
-        st.info("Click **Analyse** to generate insights.")
-
-    # ── Score breakdown ───────────────────────────────────────
     with st.expander("How the risk score is worked out", expanded=False):
         st.caption(
             "Out of 100, and higher is safer. Below 25 is critical, and so is having "
@@ -118,64 +249,14 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
         for component, score in liq.components.items():
             st.markdown(f"{SCORES[component]}: **{score:.0f}** of {weights[component] * 100:.0f}")
 
-    # ── Grounding audit panel ─────────────────────────────────
-    if narrative:
-        with st.expander("🔍 How the AI's numbers were checked", expanded=False):
-            _render_grounding_audit(result, narrative)
+    _render_gst_panel(result)
+    _render_bankability_panel(result)
 
 
 # ── Private helpers ───────────────────────────────────────────────
 
-def _render_intervention_box(result: AnalysisResult, apex) -> None:
-    """
-    The "one collection changes everything" moment.
-    All numbers are engine-computed. Zero LLM involvement.
-    """
-    from engine.what_if import what_if_scenario
-
-    # Re-run the real engines, so this box always agrees with the What-If tab
-    wif = what_if_scenario(result.snapshot, apex.client)
-
-    st.markdown(f"#### 💡 One payment changes everything")
-    st.markdown(
-        f"If **{apex.client}** pays their "
-        f"**{format_inr(wif.delta_cash)}** outstanding:"
-    )
-
-    ic1, ic2, ic3 = st.columns(3)
-    with ic1:
-        st.metric(
-            "Risk",
-            RISK[wif.new_risk_level],
-            delta=f"was {RISK[result.liquidity.risk_level]}",
-            delta_color="off",
-            delta_arrow="off",
-        )
-    with ic2:
-        st.metric(
-            "Your cash lasts",
-            days(wif.new_runway_days),
-            delta=f"+{wif.new_runway_days - result.liquidity.runway_days:.0f} days",
-        )
-    with ic3:
-        # Which payments get unblocked
-        scheduled = [
-            d for d in result.payments.decisions
-            if d.action == "SCHEDULED" and d.payee in wif.payments_unlocked
-        ]
-        if scheduled:
-            st.metric(
-                "You could then pay",
-                f"{len(scheduled)} bill{'s' if len(scheduled) > 1 else ''}",
-                delta=", ".join(d.payee for d in scheduled[:2]),
-                delta_color="off",
-                delta_arrow="off",
-            )
-
-
-
 def _render_narrative(result: AnalysisResult, narrative: dict) -> None:
-    """Render LLM/fallback narrative with typewriter on headline."""
+    """Render LLM/fallback narrative as text."""
     is_fallback = result.liquidity.is_fallback
 
     if is_fallback:
@@ -185,14 +266,7 @@ def _render_narrative(result: AnalysisResult, narrative: dict) -> None:
             unsafe_allow_html=True,
         )
 
-    # Typewriter on a new headline only. It holds up every other tab while it runs.
-    headline = narrative.get("headline", "")
-    narr = st.session_state.narratives
-    if narr.get("typed_headline") == headline:
-        st.markdown(f"#### {headline}")
-    else:
-        narr["typed_headline"] = headline
-        _typewriter(headline, speed=0.018)
+    st.markdown(f"#### {narrative.get('headline', '')}")
 
     # Findings as bullet points
     st.markdown("")
@@ -359,17 +433,3 @@ def _render_bankability_panel(result: AnalysisResult) -> None:
         st.caption(
             "A rough guide using LedgeAI's own limits, not a lender's decision. Ask your bank."
         )
-
-
-def _typewriter(text: str, speed: float = 0.018) -> None:
-    """
-    Render text with typewriter effect.
-    Uses st.empty() placeholder — updates in place.
-    """
-    placeholder = st.empty()
-    displayed = ""
-    for char in text:
-        displayed += char
-        placeholder.markdown(f"**{displayed}▌**")
-        time.sleep(speed)
-    placeholder.markdown(f"**{displayed}**")

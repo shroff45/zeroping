@@ -19,6 +19,23 @@ from core.schemas import (
 from core.money import to_decimal
 
 
+def _after_payment(snap: CompanySnapshot, client_name: str) -> CompanySnapshot:
+    """The same business once this customer has paid everything they owe."""
+    paid = float(sum(to_decimal(r.amount) for r in snap.receivables if r.client == client_name))
+    return snap.model_copy(update={
+        "cash_balance": snap.cash_balance + paid,
+        "receivables":  tuple(r for r in snap.receivables if r.client != client_name),
+    })
+
+
+def balance_if_paid(snap: CompanySnapshot, client_name: str) -> tuple[float, ...]:
+    """The 90-day expected balance if this customer pays today, for the dashboard's dotted line."""
+    from engine.anomaly import detect_anomalies
+    from engine.projector import project_cashflow
+    new_snap = _after_payment(snap, client_name)
+    return project_cashflow(new_snap, detect_anomalies(new_snap)).daily_expected
+
+
 def what_if_scenario(
     snap: CompanySnapshot,
     client_name: str,
@@ -53,10 +70,7 @@ def what_if_scenario(
 
     # The customer settles everything they owe
     delta = float(sum(to_decimal(r.amount) for r in matching))
-    new_snap = snap.model_copy(update={
-        "cash_balance": snap.cash_balance + delta,
-        "receivables":  tuple(r for r in snap.receivables if r.client != client_name),
-    })
+    new_snap = _after_payment(snap, client_name)
 
     # Re-run affected engines on modified snapshot
     from engine.anomaly import detect_anomalies

@@ -21,10 +21,8 @@ def reanalyse(message: str) -> None:
     with get_session() as sess:
         result = run_pipeline(load_snapshot(sess))
     st.session_state.result = result
-    summary = dashboard_fallback(result)
     st.session_state.narratives = {
-        "dashboard": summary,
-        "typed_headline": summary["headline"],   # skip the animation
+        "dashboard": dashboard_fallback(result),
         "notice": message,
     }
     st.rerun()

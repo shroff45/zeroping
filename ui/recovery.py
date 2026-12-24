@@ -68,6 +68,9 @@ def render(result: AnalysisResult, llm: OllamaBackend, healthy: bool) -> None:
     ids = list(late)
     if pick:
         st.info(f"**Start with {pick.client}.** {pick.reason}")
+    asked = st.session_state.pop("recovery_client", None)      # opened from the dashboard
+    if theirs := [i for i in ids if late[i].invoice.client == asked]:
+        st.session_state.recovery_invoice = theirs[0]
     chosen = st.selectbox(
         "Invoice", ids, index=ids.index(pick.invoice_id) if pick else 0, key="recovery_invoice",
         format_func=lambda i: f"{late[i].invoice.client}: {format_inr(late[i].invoice.amount)}, "
@@ -294,9 +297,9 @@ def _send_buttons(case: RecoveryCase, approved: ReminderDraft, others: tuple[str
     quote = urllib.parse.quote
     columns = st.columns([3, 2])
     for column, channel, label, text, colour, link in (
-        (columns[0], "email", "✉️ Open in Email App", f"{approved.subject}\n\n{approved.body}", "#1a73e8",
+        (columns[0], "email", "✉️ Open in Email App", f"{approved.subject}\n\n{approved.body}", "#27402F",
          f"mailto:?subject={quote(approved.subject)}&body={quote(approved.body)}"),
-        (columns[1], "whatsapp", "💬 Open in WhatsApp", approved.whatsapp, "#25D366",
+        (columns[1], "whatsapp", "💬 Open in WhatsApp", approved.whatsapp, "#1B7A45",
          f"https://wa.me/?text={quote(approved.whatsapp)}"),
     ):
         with column:

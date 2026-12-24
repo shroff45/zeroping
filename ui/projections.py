@@ -87,7 +87,7 @@ def _build_chart(proj) -> go.Figure:
         x=days + days[::-1],
         y=list(proj.daily_upper) + list(proj.daily_lower)[::-1],
         fill="toself",
-        fillcolor="rgba(56,189,248,0.12)",
+        fillcolor="rgba(39,64,47,0.10)",
         line=dict(color="rgba(0,0,0,0)"),
         name="Likely range",
         hoverinfo="skip",
@@ -97,7 +97,7 @@ def _build_chart(proj) -> go.Figure:
     fig.add_trace(go.Scatter(
         x=days,
         y=list(proj.daily_upper),
-        line=dict(color="rgba(56,189,248,0.3)", width=1, dash="dot"),
+        line=dict(color="rgba(39,64,47,0.28)", width=1, dash="dot"),
         name="Higher end",
         hoverinfo="skip",
     ))
@@ -106,7 +106,7 @@ def _build_chart(proj) -> go.Figure:
     fig.add_trace(go.Scatter(
         x=days,
         y=list(proj.daily_lower),
-        line=dict(color="rgba(56,189,248,0.3)", width=1, dash="dot"),
+        line=dict(color="rgba(39,64,47,0.28)", width=1, dash="dot"),
         name="Lower end",
         hoverinfo="skip",
     ))
@@ -115,7 +115,7 @@ def _build_chart(proj) -> go.Figure:
     fig.add_trace(go.Scatter(
         x=days,
         y=list(proj.daily_expected),
-        line=dict(color="#38BDF8", width=2.5),
+        line=dict(color="#27402F", width=2.5),
         name="Expected balance",
         hovertemplate=(
             "Day %{x}<br>"
@@ -126,24 +126,24 @@ def _build_chart(proj) -> go.Figure:
     # Zero line
     fig.add_hline(
         y=0,
-        line_color="#EF4444",
+        line_color="#B3402A",
         line_width=1.5,
         line_dash="dot",
         annotation_text="Zero",
         annotation_position="right",
-        annotation_font_color="#EF4444",
+        annotation_font_color="#B3402A",
     )
 
     # Crossover annotation
     if proj.crossover_day is not None and proj.crossover_day < 90:
         fig.add_vline(
             x=proj.crossover_day,
-            line_color="#EF4444",
+            line_color="#B3402A",
             line_width=2,
             line_dash="dash",
             annotation_text=f"⚠️ Day {proj.crossover_day}",
             annotation_position="top left",
-            annotation_font_color="#EF4444",
+            annotation_font_color="#B3402A",
             annotation_font_size=13,
         )
 
@@ -155,26 +155,26 @@ def _build_chart(proj) -> go.Figure:
             text=f"Lowest: {format_inr(proj.min_balance)}",
             showarrow=True,
             arrowhead=2,
-            arrowcolor="#F59E0B",
-            font=dict(color="#F59E0B", size=11),
-            bgcolor="#1E293B",
-            bordercolor="#F59E0B",
+            arrowcolor="#8A5A1E",
+            font=dict(color="#8A5A1E", size=11),
+            bgcolor="#FBF8F4",
+            bordercolor="#8A5A1E",
         )
 
     fig.update_layout(
-        paper_bgcolor="#0F172A",
-        plot_bgcolor="#0F172A",
-        font_color="#E2E8F0",
+        paper_bgcolor="#FBF8F4",
+        plot_bgcolor="#FBF8F4",
+        font_color="#27362D",
         xaxis=dict(
             title="Days from today",
-            gridcolor="#1E293B",
-            zerolinecolor="#334155",
+            gridcolor="#E9DFD5",
+            zerolinecolor="#CDBFB2",
             tickfont=dict(size=11),
         ),
         yaxis=dict(
             title="Cash Balance (₹)",
-            gridcolor="#1E293B",
-            zerolinecolor="#334155",
+            gridcolor="#E9DFD5",
+            zerolinecolor="#CDBFB2",
             tickformat=",",
             tickfont=dict(size=11),
         ),

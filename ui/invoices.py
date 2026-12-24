@@ -25,6 +25,7 @@ from ui.refresh import show_import
 
 def render(result: AnalysisResult) -> None:
     """Render the invoices tab."""
+    st.markdown("### Invoices")
     # ── Invoice upload section ────────────────────────────────────────
     _render_invoice_upload(result.snapshot.as_of)
     render_invoice_update(result.snapshot.as_of)
@@ -190,7 +191,7 @@ def _render_invoice_row(anom) -> None:
     with st.container(border=True):
         name, amount = st.columns([3, 1])
         name.markdown(f"{icon} **{anom.client}**: {status}")
-        name.caption(why + (" Open the 🤝 Recovery tab to follow it up." if anom.severity == "ANOMALY" else ""))
+        name.caption(why + (" Open Recovery to follow it up." if anom.severity == "ANOMALY" else ""))
         amount.markdown(f"**{format_inr(anom.invoice_amount)}**")
         if anom.days_overdue > 0:
             amount.caption(f"{days(anom.days_overdue)} past the due date")

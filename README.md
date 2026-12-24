@@ -3,7 +3,7 @@
 **Fully offline, on-device AI cashflow copilot for Indian SMEs.**
 
 Four deterministic financial engines find the problems. A local Gemma 4 model
-explains them in plain English. The Recovery tab then works a late invoice from
+explains them in plain English. The Recovery page then works a late invoice from
 the first reminder to a claim file. The app sends nothing by itself: a message
 leaves only when the owner opens it in their own email or WhatsApp.
 
@@ -29,7 +29,7 @@ The app opens with a sample business whose dates are fixed at 18 July 2026. Choo
 costs. This removes the sample data from your local ledger, and from then on every
 calculation uses today's date.
 
-Keep it up to date in the **Invoices** and **Payments** tabs: add bills, mark bills
+Keep it up to date in the **Invoices** and **Bills** pages: add bills, mark bills
 and invoices as paid, and record past payments. Late-payer detection needs 3 past
 payments from a customer. The invoice CSV can include a `paid_date` column, and
 importing the same file again does not add its invoices twice.
@@ -62,7 +62,7 @@ the Hindi text, which no Hindi speaker has reviewed. This is not legal advice.
 
 ## Guided demo
 
-Click **▶️ 3-minute demo** in the sidebar: one made-up late invoice, from first warning to claim file, in
+Click **▶️ 3-minute demo** on the start page (or under Settings): one made-up late invoice, from first warning to claim file, in
 five steps. It uses the real rules and checks on a copy in memory, so it never opens your ledger and
 sends nothing. The AI step runs live and shows a saved answer, labelled as saved, if the model is off or
 takes more than 25 seconds. The script is in `DEMO.md`.

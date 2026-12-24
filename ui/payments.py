@@ -23,6 +23,7 @@ from ui.ledger_forms import render_bills
 def render(result: AnalysisResult) -> None:
     """Render the payments tab."""
 
+    st.markdown("### Bills to pay")
     render_bills(result.snapshot.as_of)
 
     plan = result.payments
@@ -104,7 +105,7 @@ def render(result: AnalysisResult) -> None:
             "3. If you cannot, it waits until a customer pays you.\n"
             "4. Bills that can wait are put off while your risk is high or critical.\n\n"
             f"**Safety buffer:** {format_inr(result.snapshot.min_buffer)} is always kept. "
-            "You can change it under Business details in the Data tab."
+            "You can change it under Business details on the Data page."
         )
 
     # ── Cash waterfall ────────────────────────────────────────

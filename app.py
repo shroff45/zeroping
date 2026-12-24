@@ -7,6 +7,7 @@
 #   result     — AnalysisResult | None
 #   narratives — dict[str, dict]  (dashboard, email_*, ask_gemma_log)
 #   running    — bool
+#   Plus "page" (ui/shell.py) and "demo" (ui/demo.py), which hold no results.
 #
 # LLM:
 #   Cache-first. Fallback always available.
@@ -26,7 +27,7 @@ import json
 import streamlit as st
 
 from core.db import get_session, reset_to_golden
-from core.repository import load_snapshot
+from core.repository import is_demo, load_snapshot
 from core.pipeline import run_pipeline
 from llm.backend import OllamaBackend
 from llm.cache import cache_key, get as cache_get, put as cache_put, clear as cache_clear
@@ -34,17 +35,16 @@ from llm.grounding import build_allowlist, is_grounded
 from llm.message_check import summary_problems
 from llm.prompts import dashboard_messages, SCHEMA_DASHBOARD
 from llm.fallbacks import dashboard_fallback
-from ui.styles import inject_styles, risk_badge_html
-from ui import demo
+from ui.styles import inject_styles
+from ui import demo, shell
 from ui.business import render_business_form, render_details_form, render_status
-from ui.upload import render_upload_panel
 
 # ── Page config (must be first Streamlit call) ────────────────────────
 st.set_page_config(
     page_title="LedgeAI",
     page_icon="💎",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 inject_styles()
 
@@ -119,220 +119,130 @@ def _generate_narrative(
     return fallback_fn(result)
 
 
-# ── Sidebar ───────────────────────────────────────────────────────────
-with st.sidebar:
-    st.markdown("## 💎 LedgeAI")
-    st.caption("Get late invoices paid. Your books stay on this computer.")
-    st.divider()
-
-    # Health indicator
+# ── Controls: on the start page, then under Settings ──────────────────
+def _controls(has_result: bool) -> tuple[bool, bool, bool]:
+    """Analyse, demo and reset buttons. Returns (analyse, regenerate, reset) clicks."""
     if healthy:
-        st.markdown("🟢 **On-device AI ready**")
-        st.caption(f"Model: `{llm.model}`")
+        st.caption(f"🟢 On-device AI ready (`{llm.model}`).")
     else:
-        st.markdown("⚪ **AI is off**")
-        st.caption("The app still works, with standard wording.")
-
-    st.divider()
-
-    # Analyse button
-    analyse_clicked = st.button(
-        "🔍 Analyse",
-        type="primary",
-        disabled=st.session_state.running,
-        use_container_width=True,
-        key="btn_analyse",
-    )
-
-    # Regenerate button (only when result exists and LLM healthy)
-    regen_clicked = False
-    if st.session_state.result and healthy:
-        regen_clicked = st.button(
-            "↻ Regenerate live",
-            use_container_width=True,
-            key="btn_regen",
-        )
-
-    if st.button("▶️ 3-minute demo", use_container_width=True, key="btn_demo",
-                 help="One late invoice from start to finish. It never touches your data."):
-        demo.start()
-
+        st.caption("⚪ AI is off. The app still works, with standard wording.")
     demo_ledger = render_status()
 
-    # Reset button. It overwrites the ledger, so real data needs a confirmation.
-    reset_ok = demo_ledger or st.checkbox(
-        "Delete my data and reload the sample business", key="reset_confirm"
+    c1, c2, c3 = st.columns(3)
+    analyse = c1.button(
+        "Analyse again" if has_result else "Analyse",
+        icon=":material/search:",
+        type="primary",
+        disabled=st.session_state.running,
+        width="stretch",
+        key="btn_analyse",
     )
-    reset_clicked = st.button(
-        "🔄 Reset demo data",
-        disabled=not reset_ok,
-        use_container_width=True,
-        key="btn_reset",
+    if c2.button("3-minute demo", icon=":material/play_circle:", width="stretch", key="btn_demo",
+                 help="One late invoice from start to finish. It never touches your data."):
+        demo.start()
+        st.rerun()
+    regenerate = has_result and healthy and c3.button(
+        "Rewrite the summary", icon=":material/refresh:", width="stretch", key="btn_regen")
+
+    with st.expander("🔄 Reload the sample business"):
+        # It overwrites the ledger, so real data needs a confirmation
+        reset_ok = demo_ledger or st.checkbox(
+            "Delete my data and reload the sample business", key="reset_confirm"
+        )
+        reset = st.button("Reset demo data", disabled=not reset_ok, key="btn_reset")
+    return analyse, regenerate, reset
+
+
+def _ask_gemma(result) -> None:
+    st.markdown("### 🤖 Ask Gemma")
+    user_query = st.text_input(
+        "Ask about your finances",
+        key="ask_gemma_input",
+        placeholder="How long will my cash last?",
+        label_visibility="collapsed",
     )
+    if st.button("Ask", key="btn_ask_gemma") and user_query.strip():
+        from llm.agentic_backend import AgenticBackend
+        with st.spinner("Looking at your numbers..."):
+            answer, tool_log = AgenticBackend(llm=llm, result=result).ask(user_query.strip())
+        # Store in narratives (not a 4th key — narratives is key 2)
+        st.session_state.narratives.update(
+            ask_gemma_answer=answer, ask_gemma_query=user_query.strip(), ask_gemma_tool_log=tool_log)
 
-    st.divider()
-
-    # ── Ask Gemma (agentic) ───────────────────────────────────────
-    if st.session_state.result is not None:
-        st.markdown("#### 🤖 Ask Gemma")
-        user_query = st.text_input(
-            "Ask about your finances",
-            key="ask_gemma_input",
-            placeholder="How long will my cash last?",
-            label_visibility="collapsed",
-        )
-        ask_clicked = st.button(
-            "Ask",
-            key="btn_ask_gemma",
-            use_container_width=True,
-        )
-
-        if ask_clicked and user_query.strip():
-            from llm.agentic_backend import AgenticBackend
-            result = st.session_state.result
-            agent  = AgenticBackend(llm=llm, result=result)
-            answer, tool_log = agent.ask(user_query.strip())
-
-            # Store in narratives (not a 4th key — narratives is key 2)
-            narr = st.session_state.narratives
-            narr["ask_gemma_answer"]   = answer
-            narr["ask_gemma_query"]    = user_query.strip()
-            narr["ask_gemma_tool_log"] = tool_log
-            st.session_state.narratives = narr
-
-        # Display answer and tool call log (G31)
-        narr = st.session_state.narratives
-        if narr.get("ask_gemma_answer"):
-            st.markdown(f"**Q:** {narr['ask_gemma_query']}")
-            st.markdown(narr["ask_gemma_answer"])
-
-            tool_log = narr.get("ask_gemma_tool_log", [])
-            if tool_log:
-                with st.expander("🔧 Tool calls", expanded=False):
-                    for tc in tool_log:
-                        st.caption(f"Called: `{tc['tool']}`")
-                        st.json(tc.get("result", {}), expanded=False)
-
-    st.divider()
-
-    # ── Bank Statement Upload ─────────────────────────────────
-    render_upload_panel(location="sidebar")
-
-    st.divider()
-
-    # Cache stats
-    from llm.cache import stats as cache_stats
-    s = cache_stats()
-    st.caption(f"Cache: {s['entries']} entries")
-
-
-# ── Button handlers ───────────────────────────────────────────────────
-
-if reset_clicked or analyse_clicked:
-    demo.stop()
-
-if reset_clicked:
-    cache_clear()
-    reset_to_golden()
-    st.session_state.result     = None
-    st.session_state.narratives = {}
-    st.session_state.running    = False
-    st.rerun()
-
-if analyse_clicked and not st.session_state.running:
-    st.session_state.running = True
-
-    with st.spinner("Analysing your ledger..."):
-        with get_session() as sess:
-            snap = load_snapshot(sess)
-        result = run_pipeline(snap)
-        st.session_state.result = result
-
-        # Dashboard narrative (cache-first)
-        narr = _generate_narrative(
-            result,
-            prompt_kind="dashboard",
-            messages=dashboard_messages(result),
-            fallback_fn=dashboard_fallback,
-        )
-        st.session_state.narratives["dashboard"] = narr
-
-    st.session_state.running = False
-    st.rerun()
-
-if regen_clicked and st.session_state.result:
-    result = st.session_state.result
-    narr   = _generate_narrative(
-        result,
-        prompt_kind="dashboard",
-        messages=dashboard_messages(result),
-        fallback_fn=dashboard_fallback,
-        bypass=True,
-    )
-    st.session_state.narratives["dashboard"] = narr
-    st.rerun()
+    # Display answer and tool call log (G31)
+    narr = st.session_state.narratives
+    if narr.get("ask_gemma_answer"):
+        st.markdown(f"**Q:** {narr['ask_gemma_query']}")
+        st.markdown(narr["ask_gemma_answer"])
+        tool_log = narr.get("ask_gemma_tool_log", [])
+        if tool_log:
+            with st.expander("🔧 Tool calls", expanded=False):
+                for tc in tool_log:
+                    st.caption(f"Called: `{tc['tool']}`")
+                    st.json(tc.get("result", {}), expanded=False)
 
 
 # ── Main content ──────────────────────────────────────────────────────
+analyse_clicked = regen_clicked = reset_clicked = False
 
 if demo.is_on():
     demo.render(llm, healthy)
 
 elif st.session_state.result is None:
-    # Landing state
-    st.markdown("## 💎 LedgeAI")
-    st.markdown(
-        "**Get paid on time, and know when cash will run short.**  \n"
-        "Your books never leave this device.  \n\n"
-        "← Click **Analyse** to begin."
-    )
-    st.divider()
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        st.markdown("#### 🔍 Spot")
-        st.caption("See which customers are paying later than they usually do.")
-    with col2:
-        st.markdown("#### 📈 Plan")
-        st.caption("See how long your cash will last over the next 90 days.")
-    with col3:
-        st.markdown("#### ✉️ Recover")
-        st.caption("Get reminders and a claim file ready. You approve everything.")
-    st.divider()
-    render_business_form()
+    # Start page
+    from ui.dashboard import COVER
+    cover, body = st.columns([10, 23], gap="large", vertical_alignment="center")
+    cover.html(COVER)
+    with body:
+        st.markdown("## Get paid on time, and know when cash will run short.")
+        st.markdown("Your books never leave this device. Click **Analyse** to begin.")
+        analyse_clicked, regen_clicked, reset_clicked = _controls(has_result=False)
+        st.divider()
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.markdown("#### Spot")
+            st.caption("See which customers are paying later than they usually do.")
+        with col2:
+            st.markdown("#### Plan")
+            st.caption("See how long your cash will last over the next 90 days.")
+        with col3:
+            st.markdown("#### Recover")
+            st.caption("Get reminders and a claim file ready. You approve everything.")
+        render_business_form()
 
 else:
     result = st.session_state.result
     narr   = st.session_state.narratives
 
-    # Import tab modules (avoids circular import at module level)
+    # Import page modules (avoids circular import at module level)
     from ui import dashboard, invoices, projections, payments, recovery, upload
 
-    tab1, tab2, tab6, tab3, tab4, tab5 = st.tabs([
-        "📊 Dashboard",
-        "📋 Invoices",
-        "🤝 Recovery",
-        "📈 Cash forecast",
-        "💳 Bills to pay",
-        "📂 Data",
-    ])
+    shell.render_menus()
 
     if notice := narr.pop("notice", None):
         st.success(notice)
 
-    with tab1:
-        dashboard.render(result, narr.get("dashboard"))
-    with tab2:
+    with shell.page("dashboard"):
+        dashboard.render(result)
+    with shell.page("invoices"):
         invoices.render(result)
-    with tab6:
+    with shell.page("recovery"):
         recovery.render(result, llm, healthy)
-    with tab3:
+    with shell.page("forecast"):
         projections.render(result, result.snapshot)
-    with tab4:
+    with shell.page("bills"):
         payments.render(result)
-    with tab5:
+    with shell.page(shell.MORE):
+        st.markdown("### ⚙️ Settings")
+        analyse_clicked, regen_clicked, reset_clicked = _controls(has_result=True)
+        dashboard.render_more(result, narr.get("dashboard"))
+        _ask_gemma(result)
+    with shell.page("data"):
         st.markdown("### 📂 Your data")
         st.markdown("Add your bank statement or a list of invoices.")
-        if demo_ledger:
+        with get_session() as sess:
+            sample = is_demo(sess)
+        if sample:
             st.info(
                 f"You are viewing the sample business. Anything you import is judged against "
                 f"{result.snapshot.as_of:%d %b %Y}. For real data, open **Use my own data** "
@@ -344,7 +254,7 @@ else:
 
         data_col1, data_col2 = st.columns(2)
         with data_col1:
-            upload.render_upload_panel(location="tab")
+            upload.render_upload_panel()
         with data_col2:
             st.markdown("### 📄 List of invoices (CSV)")
             csv_up = st.file_uploader(
@@ -375,8 +285,54 @@ else:
                         }
                         for r in rows
                     ])
-                    st.dataframe(preview, use_container_width=True, hide_index=True)
+                    st.dataframe(preview, width="stretch", hide_index=True)
                     if st.button("✅ Add these invoices", key="btn_csv_import", type="primary"):
                         with get_session() as sess:
                             done = import_invoices(sess, rows)
                         show_import("Invoices", done)
+
+
+# ── Button handlers ───────────────────────────────────────────────────
+
+if reset_clicked:
+    cache_clear()
+    reset_to_golden()
+    st.session_state.result     = None
+    st.session_state.narratives = {}
+    st.session_state.running    = False
+    shell.go("dashboard")
+    st.rerun()
+
+if analyse_clicked and not st.session_state.running:
+    st.session_state.running = True
+
+    with st.spinner("Analysing your ledger..."):
+        with get_session() as sess:
+            snap = load_snapshot(sess)
+        result = run_pipeline(snap)
+        st.session_state.result = result
+
+        # Dashboard narrative (cache-first)
+        narr = _generate_narrative(
+            result,
+            prompt_kind="dashboard",
+            messages=dashboard_messages(result),
+            fallback_fn=dashboard_fallback,
+        )
+        st.session_state.narratives["dashboard"] = narr
+
+    st.session_state.running = False
+    shell.go("dashboard")
+    st.rerun()
+
+if regen_clicked and st.session_state.result:
+    result = st.session_state.result
+    narr   = _generate_narrative(
+        result,
+        prompt_kind="dashboard",
+        messages=dashboard_messages(result),
+        fallback_fn=dashboard_fallback,
+        bypass=True,
+    )
+    st.session_state.narratives["dashboard"] = narr
+    st.rerun()

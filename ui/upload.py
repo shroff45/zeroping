@@ -2,8 +2,7 @@
 # Bank statement upload panel — LedgeAI
 # Owner: Rishil
 #
-# RENDERS: a compact upload panel usable from the sidebar or a dedicated tab.
-# Caller decides where to place it (sidebar OR tab — not both).
+# RENDERS: the bank statement upload panel on the Data page.
 #
 # FLOW:
 #   1. st.file_uploader → accepts PDF
@@ -28,20 +27,14 @@ from data.bank_statement import parse_bank_statement, update_db_from_statement
 from core.db import get_session
 
 
-def render_upload_panel(location: str = "sidebar") -> None:
-    """
-    Render the bank statement upload panel.
-
-    Args:
-        location: "sidebar" or "tab" — affects heading size.
-    """
-    heading = "#### 🏦 Bank Statement" if location == "sidebar" else "### 🏦 Bank Statement Upload"
-    st.markdown(heading)
+def render_upload_panel() -> None:
+    """Render the bank statement upload panel."""
+    st.markdown("### 🏦 Bank Statement Upload")
 
     uploaded = st.file_uploader(
         "Upload PDF statement",
         type=["pdf"],
-        key=f"bank_pdf_upload_{location}",   # unique: sidebar vs tab
+        key="bank_pdf_upload",
         label_visibility="collapsed",
         help="HDFC, ICICI, Axis Bank — text-based PDF (exported from net banking portal)",
     )

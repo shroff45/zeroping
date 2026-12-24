@@ -186,7 +186,7 @@ def test_bill_added_on_screen_appears_in_the_plan(app):
     [payee] = [t for t in app.text_input if t.label == "Who is it from?"]
     payee.set_value("Power Co")
     [n for n in app.number_input if n.label == "Amount (₹)"][-1].set_value(9000.0)
-    [b] = [b for b in app.button if b.label == "Add bill"]
+    [b] = [b for b in app.button if b.label == "Add bill" and b.key != "quick_bill"]
     b.click().run()
     assert not app.exception
     assert any("Power Co" in m.value for m in app.success)
