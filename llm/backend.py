@@ -82,7 +82,7 @@ class OllamaBackend:
             "think":    False,
             "options":  {
                 "temperature": 0.2,
-                "num_predict": 512,
+                "num_predict": 1200,   # Hindi needs more tokens; a cut reply is broken JSON
             },
         }
 

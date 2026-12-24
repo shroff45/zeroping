@@ -4,11 +4,17 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
 import streamlit as st
 
+from core.case_store import load_enterprise, save_enterprise
 from core.db import get_session
-from core.repository import is_demo, load_snapshot, start_own_ledger, update_costs
+from core.recovery import Enterprise
+from core.repository import is_demo, load_snapshot, start_own_ledger, update_buffer, update_costs
+
+from ui.refresh import reanalyse
 
 
 def render_status() -> bool:
@@ -67,3 +73,42 @@ def render_business_form() -> None:
             st.session_state.result     = None
             st.session_state.narratives = {}
             st.rerun()
+
+
+SIZES      = {None: "Not sure yet", "micro": "Micro", "small": "Small", "medium": "Medium"}
+ACTIVITIES = {None: "Not sure yet", "manufacturing": "Manufacturing", "services": "Services",
+              "trading": "Trading (buying and selling goods)"}
+
+
+def render_details_form() -> None:
+    """Registration details for the MSMED Act check, and the safety buffer."""
+    with get_session() as sess:
+        now = load_enterprise(sess)
+        snap = load_snapshot(sess)
+
+    with st.expander("🪪 Business details"):
+        st.caption("Used to check whether a late invoice may qualify under the MSMED Act. "
+                   "Copy them from your Udyam certificate.")
+        with st.form("business_details"):
+            c1, c2 = st.columns(2)
+            number = c1.text_input("Udyam number", value=now.udyam_number or "")
+            when = c2.date_input("Udyam registration date", value=now.udyam_date,
+                                 min_value=date(2006, 1, 1), max_value=snap.as_of)
+            size = c1.selectbox("Size", list(SIZES), index=list(SIZES).index(now.size),
+                                format_func=SIZES.get)
+            activity = c2.selectbox("Main activity", list(ACTIVITIES),
+                                    index=list(ACTIVITIES).index(now.activity),
+                                    format_func=ACTIVITIES.get)
+            buffer = st.number_input(
+                "Safety buffer (₹)", min_value=0.0, step=1000.0, value=float(snap.min_buffer),
+                help="LedgeAI never plans to take your cash below this.",
+            )
+            if not st.form_submit_button("Save details"):
+                return
+        with get_session() as sess:
+            save_enterprise(sess, Enterprise(
+                name=now.name, udyam_number=number.strip() or None, udyam_date=when,
+                size=size, activity=activity,
+            ))
+            update_buffer(sess, buffer)
+        reanalyse("Business details saved.")

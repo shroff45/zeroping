@@ -210,18 +210,19 @@ def test_prepared_ai_text_is_found_by_the_app(tmp_path, monkeypatch):
     from warm_cache import warm
 
     class FakeModel:
-        replies = iter(['{"headline": "Apex owes ₹1,85,000"}', '{"body": "Pay ₹9,99,999"}'])
+        def __init__(self, reply):
+            self.reply = reply
 
         def generate(self, messages, schema=None):
-            return next(self.replies)
+            return self.reply
 
     monkeypatch.setattr(cache, "CACHE_DB", tmp_path / "cache.db")
     result = run_pipeline(make_fixture_snapshot())
-    out = warm(result, FakeModel())
-    assert out["dashboard"] == "stored"
-    assert out["email_Apex Builders"].startswith("rejected")
-    assert cache.get(cache.cache_key(result.snapshot_hash, "dashboard"))
-    assert cache.get(cache.cache_key(result.snapshot_hash, "email_Apex Builders")) is None
+    key = cache.cache_key(result.snapshot_hash, "dashboard")
+    assert warm(result, FakeModel('{"headline": "Pay ₹9,99,999"}')).startswith("rejected")
+    assert cache.get(key) is None
+    assert warm(result, FakeModel('{"headline": "Apex owes ₹1,85,000"}')) == "stored"
+    assert cache.get(key)
 
 
 def test_uploaded_csv_can_be_read_again():

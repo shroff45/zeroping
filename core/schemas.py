@@ -195,6 +195,7 @@ def make_fixture_snapshot() -> CompanySnapshot:
     return CompanySnapshot(
         as_of=date(2026, 7, 18),
         company_name="Priya Designs",
+        udyam_number="UDYAM-XX-00-0000000",
         monthly_costs=169_500.0,  # rent + salaries + broadband
         recurring_outflows=(
             # Rent and salaries are one-off payables in the demo, so they are not repeated here.

@@ -32,7 +32,7 @@ def test_case_round_trip(s):
     assert add_document(s, apex, "po.pdf", b"x", doc)
     assert not add_document(s, apex, "copy.pdf", b"x", doc)       # same file again
     save_facts(s, apex, CaseFacts(delivery_date=date(2026, 5, 14), written_terms=True))
-    save_enterprise(s, Enterprise(name="ignored", udyam_number="UDYAM-TN-00-0000000", size="micro"))
+    save_enterprise(s, Enterprise(name="ignored", udyam_number="UDYAM-TN-00-0000001", size="micro"))
     add_event(s, apex, "reminder_approved", {"body": "नमस्ते"})
     case = load_case(s, apex)
     assert (case.as_of, case.invoice.client) == (date(2026, 7, 18), "Apex Builders")

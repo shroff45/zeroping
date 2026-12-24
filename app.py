@@ -31,10 +31,10 @@ from core.pipeline import run_pipeline
 from llm.backend import OllamaBackend
 from llm.cache import cache_key, get as cache_get, put as cache_put, clear as cache_clear
 from llm.grounding import build_allowlist, is_grounded
-from llm.prompts import dashboard_messages, email_messages, SCHEMA_DASHBOARD, SCHEMA_EMAIL
-from llm.fallbacks import dashboard_fallback, email_fallback
+from llm.prompts import dashboard_messages, SCHEMA_DASHBOARD
+from llm.fallbacks import dashboard_fallback
 from ui.styles import inject_styles, risk_badge_html
-from ui.business import render_business_form, render_status
+from ui.business import render_business_form, render_details_form, render_status
 from ui.upload import render_upload_panel
 
 # ── Page config (must be first Streamlit call) ────────────────────────
@@ -96,8 +96,7 @@ def _generate_narrative(
             pass
 
     if healthy and messages:
-        schema = SCHEMA_DASHBOARD if prompt_kind == "dashboard" else SCHEMA_EMAIL
-        raw    = llm.generate(messages, schema=schema)
+        raw = llm.generate(messages, schema=SCHEMA_DASHBOARD)
         if raw:
             allowed = build_allowlist(result)
             ok, _   = is_grounded(raw, allowed)
@@ -291,11 +290,12 @@ else:
     narr   = st.session_state.narratives
 
     # Import tab modules (avoids circular import at module level)
-    from ui import dashboard, invoices, projections, payments, upload
+    from ui import dashboard, invoices, projections, payments, recovery, upload
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    tab1, tab2, tab6, tab3, tab4, tab5 = st.tabs([
         "📊 Dashboard",
         "📋 Invoices",
+        "🤝 Recovery",
         "📈 Projections",
         "💳 Payments",
         "📂 Data",
@@ -307,7 +307,9 @@ else:
     with tab1:
         dashboard.render(result, narr.get("dashboard"))
     with tab2:
-        invoices.render(result, llm, narr, healthy)
+        invoices.render(result)
+    with tab6:
+        recovery.render(result, llm, healthy)
     with tab3:
         projections.render(result, result.snapshot)
     with tab4:
@@ -322,6 +324,7 @@ else:
                 f"below first."
             )
         render_business_form()
+        render_details_form()
         st.divider()
 
         data_col1, data_col2 = st.columns(2)

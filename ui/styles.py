@@ -17,8 +17,7 @@ import streamlit as st
 CUSTOM_CSS = """
 <style>
 
-/* ── Fonts ─────────────────────────────────────────────────── */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+/* No web fonts: the app must not contact the internet. */
 
 :root {
     /* ── Linear colour tokens ─────────────────────────────── */

@@ -1,0 +1,104 @@
+{
+  "version": "2026-12-24",
+  "checked_on": "2026-12-24",
+  "reviewed_by_professional": false,
+  "how_checked": "The official sites could not be opened when these rules were written. Everything here comes from web search summaries, many of them of official pages. Nothing is confirmed from a primary source, so every 'confirmed' value is false. Open each source and compare before changing one to true.",
+  "default_days": 15,
+  "max_agreed_days": 45,
+  "bank_rate_multiple": 3,
+  "covered_sizes": ["micro", "small"],
+  "uncovered_activities": ["trading"],
+  "bank_rates": [
+    {"from": "2025-02-07", "rate_pct": 6.50, "source": "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12776", "confirmed": false},
+    {"from": "2025-04-09", "rate_pct": 6.25, "source": "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12832&Mode=0", "confirmed": false},
+    {"from": "2025-06-06", "rate_pct": 5.75, "source": "https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12857&Mode=0", "confirmed": false},
+    {"from": "2025-12-05", "rate_pct": 5.50, "source": "https://rbidocs.rbi.org.in/rdocs/PressRelease/PDFs/PR16331051154700094ACFB40DE08AE141531C.PDF", "confirmed": false},
+    {"from": "2026-10-07", "rate_pct": 5.75, "source": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13728&Mode=0", "confirmed": false},
+    {"from": "2026-12-04", "rate_pct": 6.25, "source": "https://www.rbi.org.in/scripts/NotificationUser.aspx?Id=13777&Mode=0", "confirmed": false}
+  ],
+  "rules": [
+    {
+      "id": "default_days",
+      "section": "2(b), 15",
+      "text": "With no written agreement, payment is due before the appointed day: the day after 15 days from acceptance or deemed acceptance.",
+      "source": "https://www.indiacode.nic.in/bitstream/123456789/7769/1/micro7.pdf",
+      "confirmed": false
+    },
+    {
+      "id": "deemed_acceptance",
+      "section": "2(b)",
+      "text": "Delivery counts as acceptance if the buyer does not object in writing within 15 days. If they do, acceptance is the day the supplier removes the objection.",
+      "source": "https://www.indiacode.nic.in/bitstream/123456789/7769/1/micro7.pdf",
+      "confirmed": false
+    },
+    {
+      "id": "max_agreed_days",
+      "section": "15",
+      "text": "A payment period agreed in writing cannot be more than 45 days from acceptance or deemed acceptance.",
+      "source": "https://www.indiacode.nic.in/bitstream/123456789/7769/1/micro7.pdf",
+      "confirmed": false
+    },
+    {
+      "id": "interest",
+      "section": "16",
+      "text": "Late payment carries compound interest with monthly rests at three times the RBI Bank Rate, whatever the contract says, from the appointed day or the day after the agreed date.",
+      "source": "https://www.indiacode.nic.in/bitstream/123456789/7769/1/micro7.pdf",
+      "confirmed": false
+    },
+    {
+      "id": "amount_due",
+      "section": "17",
+      "text": "The buyer must pay the amount with the interest under section 16. The wording of this section was not seen.",
+      "source": "https://www.indiacode.nic.in/bitstream/123456789/7769/1/micro7.pdf",
+      "confirmed": false
+    },
+    {
+      "id": "who_may_refer",
+      "section": "18",
+      "text": "Any party to a dispute about an amount due under section 17 may refer it to the Micro and Small Enterprises Facilitation Council (MSEFC).",
+      "source": "https://www.indiacode.nic.in/bitstream/123456789/7769/1/micro7.pdf",
+      "confirmed": false
+    },
+    {
+      "id": "covered_sizes",
+      "section": "2(n)",
+      "text": "A supplier is a micro or small enterprise that has filed a memorandum (now Udyam). Medium enterprises are not covered. Seen only in commentary.",
+      "source": "https://advocatemanishjha.com/who-is-supplier-msmed-act.php",
+      "confirmed": false
+    },
+    {
+      "id": "uncovered_activities",
+      "section": "Office Memorandum 5/2(2)/2021-E/P & G/Policy, 2 July 2021",
+      "text": "Retail and wholesale traders may register on Udyam, but only for priority sector lending. That this shuts them out of the late-payment rules was seen only in commentary.",
+      "source": "https://website.rbi.org.in/documents/87730/39016390/OMTRADER07072021.pdf",
+      "confirmed": false
+    },
+    {
+      "id": "registration_before_contract",
+      "section": "8, 18",
+      "text": "Unsettled. Silpi Industries (2021) and Mahakali Foods (2022) are reported to need registration before the contract. NBCC v State of West Bengal, 2025 INSC 54, doubted this and referred it to three judges. No decision by three judges was found.",
+      "source": "https://api.sci.gov.in/supremecourt/2022/24558/24558_2022_12_1501_58501_Judgement_10-Jan-2025.pdf",
+      "confirmed": false
+    }
+  ],
+  "amendment": {
+    "name": "MSMED (Amendment) Act, 2026 (No. 16 of 2026)",
+    "assent": "2026-08-13",
+    "status": "partly_in_force",
+    "commencement_notification": "S.O. 5575(E), 12 October 2026",
+    "in_force": [
+      {"from": "2026-10-15", "sections": "2 to 7, 11, 13 to 17"},
+      {"from": "2026-12-15", "sections": "12"}
+    ],
+    "not_in_force": "8, 9 and 10 (deciding payment disputes and recovering awards)",
+    "effect": "Commentary says the 15 and 45 day limits and three times the Bank Rate are unchanged. Section 7 adds section 15A: central public sector companies settle MSME invoices through TReDS.",
+    "open_point": "One article lists section 6 as a consequential change to the interest provision, in force from 15 October 2026. Its wording was not seen.",
+    "sources": {
+      "act": "https://egazette.gov.in/WriteReadData/2026/275448.pdf",
+      "commencement": "https://egazette.gov.in/WriteReadData/2026/277080.pdf",
+      "section_dates": "https://taxguru.in/corporate-law/msme-amendment-act-2026-sections-effective-15-october-15-december.html",
+      "bill": "https://prsindia.org/billtrack/the-micro-small-and-medium-enterprises-development-amendment-bill-2026"
+    },
+    "confirmed": false
+  }
+}

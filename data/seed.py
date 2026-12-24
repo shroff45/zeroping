@@ -128,7 +128,10 @@ def seed() -> None:
     #   Sharma Timber (flexible, 35000) → DEFER (HIGH/CRITICAL) → G17 ✓
     # Monthly costs: rent 45,000 + salaries 1,20,000 + broadband 4,500
     conn.execute(
-        "INSERT INTO company (id, cash_balance, name, as_of_date, monthly_costs) VALUES (1, '117000.0', 'Priya Designs', ?, '169500.0')",
+        "INSERT INTO company (id, cash_balance, name, as_of_date, monthly_costs, "
+        "udyam_number, udyam_date, size, activity) VALUES (1, '117000.0', 'Priya Designs', ?, '169500.0', "
+        # Clearly made up: no real registration looks like this
+        "'UDYAM-XX-00-0000000', '2024-04-01', 'micro', 'services')",
         (DEMO_DATE.isoformat(),),
     )
     # Rent and salaries are one-off payables below. Never list a cost in both places.

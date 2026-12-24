@@ -3,12 +3,15 @@
 **Fully offline, on-device AI cashflow copilot for Indian SMEs.**
 
 Four deterministic financial engines find the problems. A local Gemma 4 model
-explains them in plain English and drafts the collection email and WhatsApp
-follow-up. Nothing ever leaves the laptop.
+explains them in plain English. The Recovery tab then works a late invoice from
+the first reminder to a claim file. The app sends nothing by itself: a message
+leaves only when the owner opens it in their own email or WhatsApp.
 
 **Tagline:** *The math finds the problem. Gemma explains it. You fix it. All on your device.*
 
 ## Quick start
+
+Needs Python 3.12 or 3.13.
 
 ```bash
 python -m venv .venv
@@ -17,7 +20,6 @@ pip install -r requirements.txt
 
 # Seed the demo database (run once)
 python data/seed.py
-cp data/ledgeai.db data/golden.db
 
 # Run the app
 streamlit run app.py
@@ -37,9 +39,25 @@ importing the same file again does not add its invoices twice.
 
 To prepare the AI text in advance, start Ollama and run `python warm_cache.py`.
 
-## Architecture
+## Recovering a late invoice
 
-See `ARCHITECTURE.md` and the master plan in `docs/`.
+`agent/recovery_agent.py` decides the next step and stops when it needs the owner:
+
+1. **Documents** (`data/documents.py`, `engine/document_check.py`): reads the invoice,
+   purchase order, delivery proof and messages, and lists what is missing or does not agree.
+   Text PDFs and `.txt` chats only; there is no OCR for scans.
+2. **MSMED Act check and interest** (`engine/msmed.py`): uses the dated rules in
+   `data/legal_rules.json`.
+3. **Reminders** (`llm/reminders.py`): polite, firm, then final, in English or Hindi.
+   The owner approves the wording.
+4. **Claim file** (`engine/claim_file.py`): a ZIP for a CA or lawyer to review.
+
+**Not confirmed yet:** no rule or rate in `legal_rules.json` has been checked against an
+official source, and no Hindi speaker has reviewed the Hindi text. This is not legal advice.
+
+## Tests
+
+`pip install pytest`, then `python -m pytest`.
 
 ## The one rule
 

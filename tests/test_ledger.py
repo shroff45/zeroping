@@ -167,39 +167,6 @@ def test_ledger_without_paid_bills_column_is_upgraded(tmp_path, monkeypatch):
 
 # ── Screens ───────────────────────────────────────────────────────────
 
-@pytest.fixture
-def app(tmp_path, monkeypatch):
-    from pathlib import Path
-    from streamlit.testing.v1 import AppTest
-    import llm.cache as cache
-    monkeypatch.setattr(db, "DB_PATH", tmp_path / "ledgeai.db")
-    monkeypatch.setattr(db, "_engine", None)
-    monkeypatch.setattr(cache, "CACHE_DB", tmp_path / "cache.db")
-    monkeypatch.setattr("llm.backend.OllamaBackend.health", lambda self: False)
-    db.reset_to_golden()
-    at = AppTest.from_file(str(Path(__file__).parent.parent / "app.py"), default_timeout=30).run()
-    at.button(key="btn_analyse").click().run()
-    yield at
-    db._engine.dispose()
-
-
-def links(at):
-    from urllib.parse import unquote
-    return " ".join(unquote(m.value) for m in at.markdown if "href" in m.value)
-
-
-def test_only_the_approved_wording_can_be_sent(app):
-    app.button(key="btn_email_Apex Builders").click().run()
-    assert links(app) == ""                       # nothing to send before approval
-    [wa] = [t for t in app.text_area if t.label == "WhatsApp message"]
-    [body] = [t for t in app.text_area if t.label == "Email body"]
-    wa.set_value("Edited WhatsApp"); body.set_value("Edited email")
-    app.button(key="approve_Apex Builders").click().run()
-    assert not app.exception
-    assert "Edited WhatsApp" in links(app) and "Edited email" in links(app)
-    assert "Priya Designs" not in links(app)
-
-
 def test_two_late_invoices_from_one_customer_do_not_break_the_screen(app):
     with db.get_session() as session:
         import_invoices(session, [inv("Apex Builders", 9000.0, date(2026, 4, 1))])

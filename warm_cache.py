@@ -14,35 +14,22 @@ from core.repository import load_snapshot
 from llm.backend import OllamaBackend
 from llm.cache import cache_key, put
 from llm.grounding import build_allowlist, is_grounded
-from llm.prompts import SCHEMA_DASHBOARD, SCHEMA_EMAIL, dashboard_messages, email_messages
+from llm.prompts import SCHEMA_DASHBOARD, dashboard_messages
 
 
-def warm(result, llm) -> dict[str, str]:
-    """Generate and store each text. Returns {kind: outcome}."""
-    jobs = {"dashboard": (dashboard_messages(result), SCHEMA_DASHBOARD)}
-    for a in result.anomalies.anomalies:
-        if a.severity == "ANOMALY":
-            jobs[f"email_{a.client}"] = (email_messages(result, a.client), SCHEMA_EMAIL)
-
-    allowed = build_allowlist(result)
-    outcome = {}
-    for kind, (messages, schema) in jobs.items():
-        text = llm.generate(messages, schema=schema)
-        if not text:
-            outcome[kind] = "no answer from the model"
-            continue
-        ok, unknown = is_grounded(text, allowed)
-        if not ok:
-            outcome[kind] = f"rejected, unknown numbers: {unknown}"
-            continue
-        try:
-            json.loads(text)
-        except json.JSONDecodeError:
-            outcome[kind] = "rejected, not valid JSON"
-            continue
-        stored = put(cache_key(result.snapshot_hash, kind), text)
-        outcome[kind] = "stored" if stored else "could not be saved"
-    return outcome
+def warm(result, llm) -> str:
+    """Write and store the dashboard summary. Returns the outcome."""
+    text = llm.generate(dashboard_messages(result), schema=SCHEMA_DASHBOARD)
+    if not text:
+        return "no answer from the model"
+    ok, unknown = is_grounded(text, build_allowlist(result))
+    if not ok:
+        return f"rejected, unknown numbers: {unknown}"
+    try:
+        json.loads(text)
+    except json.JSONDecodeError:
+        return "rejected, not valid JSON"
+    return "stored" if put(cache_key(result.snapshot_hash, "dashboard"), text) else "could not be saved"
 
 
 if __name__ == "__main__":
@@ -51,7 +38,6 @@ if __name__ == "__main__":
         sys.exit("Ollama is not running, or the model is not installed.")
     with get_session() as session:
         analysis = run_pipeline(load_snapshot(session))
-    results = warm(analysis, model)
-    for kind, status in results.items():
-        print(f"{kind}: {status}")
-    sys.exit(0 if all(s == "stored" for s in results.values()) else 1)
+    outcome = warm(analysis, model)
+    print(f"Dashboard summary: {outcome}")
+    sys.exit(0 if outcome == "stored" else 1)
