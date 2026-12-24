@@ -35,6 +35,7 @@ from llm.message_check import summary_problems
 from llm.prompts import dashboard_messages, SCHEMA_DASHBOARD
 from llm.fallbacks import dashboard_fallback
 from ui.styles import inject_styles, risk_badge_html
+from ui import demo
 from ui.business import render_business_form, render_details_form, render_status
 from ui.upload import render_upload_panel
 
@@ -129,8 +130,8 @@ with st.sidebar:
         st.markdown("🟢 **On-device AI ready**")
         st.caption(f"Model: `{llm.model}`")
     else:
-        st.markdown("🔴 **AI offline — cache mode**")
-        st.caption("Narratives from pre-verified templates.")
+        st.markdown("⚪ **AI is off**")
+        st.caption("The app still works, with standard wording.")
 
     st.divider()
 
@@ -151,6 +152,10 @@ with st.sidebar:
             use_container_width=True,
             key="btn_regen",
         )
+
+    if st.button("▶️ 3-minute demo", use_container_width=True, key="btn_demo",
+                 help="One late invoice from start to finish. It never touches your data."):
+        demo.start()
 
     demo_ledger = render_status()
 
@@ -223,6 +228,9 @@ with st.sidebar:
 
 # ── Button handlers ───────────────────────────────────────────────────
 
+if reset_clicked or analyse_clicked:
+    demo.stop()
+
 if reset_clicked:
     cache_clear()
     reset_to_golden()
@@ -267,7 +275,10 @@ if regen_clicked and st.session_state.result:
 
 # ── Main content ──────────────────────────────────────────────────────
 
-if st.session_state.result is None:
+if demo.is_on():
+    demo.render(llm, healthy)
+
+elif st.session_state.result is None:
     # Landing state
     st.markdown("## 💎 LedgeAI")
     st.markdown(

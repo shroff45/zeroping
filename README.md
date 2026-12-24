@@ -60,6 +60,13 @@ rules alone in 8. The cases are simple, so expect mistakes on real ones.
 India Code. **Not confirmed yet:** the wording of the 2026 amendment, which suppliers are covered, and
 the Hindi text, which no Hindi speaker has reviewed. This is not legal advice.
 
+## Guided demo
+
+Click **▶️ 3-minute demo** in the sidebar: one made-up late invoice, from first warning to claim file, in
+five steps. It uses the real rules and checks on a copy in memory, so it never opens your ledger and
+sends nothing. The AI step runs live and shows a saved answer, labelled as saved, if the model is off or
+takes more than 25 seconds. The script is in `DEMO.md`.
+
 ## Tests
 
 `pip install pytest`, then `python -m pytest`.

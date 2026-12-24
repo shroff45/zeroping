@@ -58,6 +58,7 @@ class OllamaBackend:
         self,
         messages: list[dict],
         schema: dict | None = None,
+        timeout: float = OLLAMA_TIMEOUT,
     ) -> str | None:
         """
         Send messages to Ollama. Return content string or None.
@@ -80,6 +81,7 @@ class OllamaBackend:
             "messages": messages,
             "stream":   False,
             "think":    False,
+            "keep_alive": "30m",          # reloading takes far longer than answering
             "options":  {
                 "temperature": 0.2,
                 "num_predict": 1200,   # Hindi needs more tokens; a cut reply is broken JSON
@@ -93,7 +95,7 @@ class OllamaBackend:
             r = requests.post(
                 f"{self.host}/api/chat",
                 json=payload,
-                timeout=OLLAMA_TIMEOUT,
+                timeout=timeout,
             )
             r.raise_for_status()
             data = r.json()
