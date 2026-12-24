@@ -93,7 +93,8 @@ def seed() -> None:
             due_date TEXT    NOT NULL,
             category TEXT    NOT NULL
                      CHECK(category IN ('rent','salary','vendor','utility','tax')),
-            flexible INTEGER NOT NULL DEFAULT 0
+            flexible INTEGER NOT NULL DEFAULT 0,
+            paid_date TEXT
         );
         CREATE TABLE payment_history (
             id         INTEGER PRIMARY KEY,
@@ -143,22 +144,22 @@ def seed() -> None:
     # ── Payables ──────────────────────────────────────────────────────
     # Prestige Properties — RENT — non-flexible — G14: PAY_NOW target
     conn.execute(
-        "INSERT INTO payables VALUES (1,'Prestige Properties','45000.0',?,'rent',0)",
+        "INSERT INTO payables VALUES (1,'Prestige Properties','45000.0',?,'rent',0,NULL)",
         ("2026-07-20",)
     )
     # Staff Salaries — non-flexible — G16: SCHEDULED target
     conn.execute(
-        "INSERT INTO payables VALUES (2,'Staff Salaries','120000.0',?,'salary',0)",
+        "INSERT INTO payables VALUES (2,'Staff Salaries','120000.0',?,'salary',0,NULL)",
         ("2026-07-31",)
     )
     # Sharma Timber — flexible vendor — G17: DEFER target
     conn.execute(
-        "INSERT INTO payables VALUES (3,'Sharma Timber','35000.0',?,'vendor',1)",
+        "INSERT INTO payables VALUES (3,'Sharma Timber','35000.0',?,'vendor',1,NULL)",
         ("2026-07-28",)
     )
     # GST — non-flexible tax obligation — far enough out (Aug 20)
     conn.execute(
-        "INSERT INTO payables VALUES (4,'GST Q1 FY27','28000.0',?,'tax',0)",
+        "INSERT INTO payables VALUES (4,'GST Q1 FY27','28000.0',?,'tax',0,NULL)",
         ("2026-08-20",)
     )
 

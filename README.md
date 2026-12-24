@@ -30,8 +30,10 @@ The app opens with a sample business whose dates are fixed at 18 July 2026. Choo
 costs. This removes the sample data from your local ledger, and from then on every
 calculation uses today's date.
 
-Current limits: invoices and bank statements can be imported, but the app has no
-screen yet for one-off bills, past payment records or marking an invoice as paid.
+Keep it up to date in the **Invoices** and **Payments** tabs: add bills, mark bills
+and invoices as paid, and record past payments. Late-payer detection needs 3 past
+payments from a customer. The invoice CSV can include a `paid_date` column, and
+importing the same file again does not add its invoices twice.
 
 To prepare the AI text in advance, start Ollama and run `python warm_cache.py`.
 

@@ -77,6 +77,7 @@ def load_snapshot(session: Session, today: date | None = None) -> CompanySnapsho
     pay_rows = session.execute(sa.text("""
         SELECT payee, amount, due_date, category, flexible
         FROM   payables
+        WHERE  paid_date IS NULL
         ORDER  BY due_date ASC
     """)).fetchall()
 

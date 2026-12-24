@@ -4,7 +4,7 @@
 # Deps: B05, ui/styles.py, core/money.py
 #
 # RULES:
-#   - Render only. No computation. No DB. No LLM.
+#   - Render only. No computation. No LLM. Ledger changes are in ui/ledger_forms.py.
 #   - Three sections: PAY_NOW / SCHEDULED / DEFER in that order.
 #   - Each section shows count + total amount.
 #   - SCHEDULED rows always show the blocker reason.
@@ -18,10 +18,13 @@ import streamlit as st
 from core.schemas import AnalysisResult, PaymentDecision
 from core.money import format_inr
 from core.config import MIN_CASH_BUFFER
+from ui.ledger_forms import render_bills
 
 
 def render(result: AnalysisResult) -> None:
     """Render the payments tab."""
+
+    render_bills(result.snapshot.as_of)
 
     plan = result.payments
 

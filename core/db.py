@@ -35,12 +35,19 @@ def get_engine() -> sa.Engine:
 
 def _upgrade(engine: sa.Engine) -> None:
     """
-    Add the per-business columns to a ledger made by an earlier version.
-    Those versions applied the demo date and costs to every ledger, so an
+    Bring a ledger made by an earlier version up to date.
+
+    The first versions applied the demo date and costs to every ledger, so an
     upgraded ledger keeps them until the owner enters their own details.
     """
     with engine.begin() as conn:
-        columns = {r[1] for r in conn.execute(sa.text("PRAGMA table_info(company)"))}
+        def columns_of(table):
+            return {r[1] for r in conn.execute(sa.text(f"PRAGMA table_info({table})"))}
+
+        if "paid_date" not in (columns_of("payables") or {"paid_date"}):
+            conn.execute(sa.text("ALTER TABLE payables ADD COLUMN paid_date TEXT"))
+
+        columns = columns_of("company")
         if not columns or "monthly_costs" in columns:
             return
         for name in ("name", "as_of_date", "monthly_costs"):

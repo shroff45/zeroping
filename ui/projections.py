@@ -249,11 +249,11 @@ def _render_what_if(result: AnalysisResult, snap: CompanySnapshot) -> None:
     )
 
     # Only show anomalous clients (the interesting ones)
-    anomalous = [
+    anomalous = list(dict.fromkeys(
         a.client
         for a in result.anomalies.anomalies
         if a.severity == "ANOMALY"
-    ]
+    ))
 
     if not anomalous:
         st.caption("No anomalous clients to simulate. All AR looks normal.")

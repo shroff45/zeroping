@@ -192,9 +192,14 @@ def _render_narrative(result: AnalysisResult, narrative: dict) -> None:
             unsafe_allow_html=True,
         )
 
-    # Typewriter on headline
+    # Typewriter on a new headline only. It holds up every other tab while it runs.
     headline = narrative.get("headline", "")
-    _typewriter(headline, speed=0.018)
+    narr = st.session_state.narratives
+    if narr.get("typed_headline") == headline:
+        st.markdown(f"#### {headline}")
+    else:
+        narr["typed_headline"] = headline
+        _typewriter(headline, speed=0.018)
 
     # Findings as bullet points
     st.markdown("")

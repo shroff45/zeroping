@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import urllib.parse
 from datetime import date
@@ -20,6 +21,7 @@ from datetime import date
 import streamlit as st
 
 from core.db import get_session
+from core.config import ANOMALY_MIN_HISTORY
 from core.schemas import AnalysisResult
 from core.money import format_inr
 from llm.backend import OllamaBackend
@@ -28,7 +30,10 @@ from llm.grounding import build_allowlist, is_grounded
 from llm.prompts import email_messages, SCHEMA_EMAIL
 from llm.fallbacks import email_fallback
 from data.invoice_parser import parse_invoice_pdf
-from data.csv_import import parse_csv, import_to_db
+from data.csv_import import parse_csv
+from core.ledger import import_invoices
+from ui.ledger_forms import render_invoice_update, render_past_payment
+from ui.refresh import show_import
 
 
 def render(
@@ -45,7 +50,8 @@ def render(
     healthy: whether Ollama is reachable.
     """
     # ── Invoice upload section ────────────────────────────────────────
-    _render_invoice_upload()
+    _render_invoice_upload(result.snapshot.as_of)
+    render_invoice_update(result.snapshot.as_of)
 
     st.divider()
 
@@ -62,16 +68,22 @@ def render(
         "payment history. † = still unpaid, t understates true delay."
     )
 
+    seen: set[str] = set()   # one reminder per customer
     for anom in anomalies:
-        _render_invoice_row(result, llm, narr, healthy, anom)
+        _render_invoice_row(result, llm, narr, healthy, anom, anom.client not in seen)
+        seen.add(anom.client)
 
 
 # ── Invoice upload helpers ────────────────────────────────────────────
 
-def _render_invoice_upload() -> None:
+def _render_invoice_upload(as_of: date) -> None:
     """Upload section: PDF (single invoice) or CSV (bulk)."""
     with st.expander("➕ Upload Invoice / Add Receivable", expanded=False):
-        up_tab_pdf, up_tab_csv = st.tabs(["📄 PDF Invoice", "📊 CSV Bulk Import"])
+        up_tab_pdf, up_tab_csv, up_tab_past = st.tabs(
+            ["📄 PDF Invoice", "📊 CSV Bulk Import", "🕘 Past payment"]
+        )
+        with up_tab_past:
+            render_past_payment(as_of)
 
         # ── PDF invoice ───────────────────────────────────────────
         with up_tab_pdf:
@@ -134,22 +146,14 @@ def _render_invoice_upload() -> None:
                                 "terms_days": int(terms_val),
                             }
                             with get_session() as sess:
-                                inserted, db_errs = import_to_db(sess, [row])
-                            for e in db_errs:
-                                st.error(e)
-                            if not db_errs:
-                                st.success(
-                                    f"✅ Added {client_val} — "
-                                    f"{format_inr(amount_val)} to ledger."
-                                )
-                                st.session_state.result     = None
-                                st.session_state.narratives = {}
-                                st.info("← Click **Analyse** to refresh the dashboard.")
+                                done = import_invoices(sess, [row])
+                            show_import(f"Invoice for {client_val.strip()}", done)
 
         # ── CSV bulk import ───────────────────────────────────────
         with up_tab_csv:
             st.caption(
-                "Columns: `client`, `amount`, `date`, `terms` (optional). "
+                "Columns: `client`, `amount`, `date`, and optionally `terms` and `paid_date`. "
+                "Rows with a paid date build the customer's payment history. "
                 "Accepts ₹, Rs., commas. Dates: DD/MM/YYYY, DD-MM-YYYY, etc."
             )
             csv_file = st.file_uploader(
@@ -170,6 +174,7 @@ def _render_invoice_upload() -> None:
                             "Amount":    format_inr(r["amount"]),
                             "Date":      str(r["issue_date"]),
                             "Terms (d)": r["terms_days"],
+                            "Paid on":   str(r["paid_date"] or ""),
                         }
                         for r in rows
                     ])
@@ -182,19 +187,13 @@ def _render_invoice_upload() -> None:
                         type="primary",
                     ):
                         with get_session() as sess:
-                            inserted, db_errs = import_to_db(sess, rows)
-                        for e in db_errs:
-                            st.error(e)
-                        if not db_errs:
-                            st.success(f"✅ Imported {inserted} invoices to ledger.")
-                            st.session_state.result     = None
-                            st.session_state.narratives = {}
-                            st.info("← Click **Analyse** to refresh the dashboard.")
+                            done = import_invoices(sess, rows)
+                        show_import("Invoices", done)
 
 
 # ── Private helpers ───────────────────────────────────────────────────
 
-def _render_invoice_row(result, llm, narr, healthy, anom) -> None:
+def _render_invoice_row(result, llm, narr, healthy, anom, first_for_client) -> None:
     """Render one invoice row + optional email panel."""
 
     severity = anom.severity
@@ -227,6 +226,8 @@ def _render_invoice_row(result, llm, narr, healthy, anom) -> None:
                 f"threshold {anom.t_anomaly:.2f} · "
                 f"avg {anom.mean_days:.0f}d"
             )
+        elif anom.t_anomaly == 0:
+            st.caption(f"Add {ANOMALY_MIN_HISTORY} past payments to judge this customer")
 
     with col3:
         st.markdown(f"**{severity}**")
@@ -234,7 +235,7 @@ def _render_invoice_row(result, llm, narr, healthy, anom) -> None:
     st.markdown("</div>", unsafe_allow_html=True)
 
     # ── Email panel (ANOMALY only) ────────────────────────────────
-    if severity == "ANOMALY":
+    if severity == "ANOMALY" and first_for_client:
         email_key  = f"email_{client}"
         email_data = narr.get(email_key)
 
@@ -251,11 +252,12 @@ def _render_invoice_row(result, llm, narr, healthy, anom) -> None:
         ):
             email_data = _generate_email(result, llm, healthy, client)
             narr[email_key] = email_data
+            narr.pop(f"approved_{client}", None)
             st.session_state.narratives = narr
             st.rerun()
 
         if email_data:
-            _render_email_panel(email_data, client)
+            _render_email_panel(result, narr, email_data, client)
 
 
 def _generate_email(
@@ -294,75 +296,68 @@ def _generate_email(
     return email_fallback(result, client_name)
 
 
-def _render_email_panel(email_data: dict, client_name: str) -> None:
-    """Render email + WhatsApp side by side with actionable send buttons."""
+def _render_email_panel(result, narr: dict, draft: dict, client_name: str) -> None:
+    """
+    Let the owner edit and approve a reminder, then offer the send buttons.
 
-    subject = email_data.get("subject", "")
-    body    = email_data.get("body", "")
-    wa      = email_data.get("whatsapp", "")
+    The buttons only ever carry the approved text. A form is used because a
+    link beside a live text box could open before the last edit reached the app.
+    """
+    approved_key = f"approved_{client_name}"
+    # New draft, new widgets: otherwise the boxes would keep the previous edits
+    version = hashlib.sha256(json.dumps(draft, sort_keys=True).encode()).hexdigest()[:8]
 
-    st.markdown(f"**Subject:** {subject}")
+    with st.form(f"reminder_{client_name}_{version}"):
+        subject = st.text_input("Subject", value=draft.get("subject", ""))
+        col1, col2 = st.columns([3, 2])
+        with col1:
+            body = st.text_area("Email body", value=draft.get("body", ""), height=220)
+        with col2:
+            wa = st.text_area("WhatsApp message", value=draft.get("whatsapp", ""), height=220)
+        if st.form_submit_button("✅ Approve wording", key=f"approve_{client_name}"):
+            narr[approved_key] = {"subject": subject, "body": body, "whatsapp": wa}
 
+    approved = narr.get(approved_key)
+    if not approved:
+        st.caption("Check the amounts, edit if needed, then approve. Nothing is sent until you press send.")
+        return
+
+    ok, unknown = is_grounded(" ".join(approved.values()), build_allowlist(result))
+    if not ok:
+        st.warning("These numbers are not in your ledger's results, so please check them: "
+                   + ", ".join(f"{n:,.10g}" for n in unknown))
+
+    st.markdown("**Approved wording.** If you edit it above, approve it again before sending.")
     col1, col2 = st.columns([3, 2])
-
     with col1:
-        st.markdown("**📧 Email**")
-        st.text_area(
-            "Email body",
-            value=body,
-            height=220,
-            key=f"body_text_{client_name}",
-            label_visibility="collapsed",
+        _show_text("Email to send", f"{approved['subject']}\n\n{approved['body']}", 300)
+        _link_button(
+            "✉️ Open in Email App", "#1a73e8",
+            f"mailto:?subject={urllib.parse.quote(approved['subject'])}"
+            f"&body={urllib.parse.quote(approved['body'])}",
         )
-        # mailto: deep link — opens default email client, fully offline
-        subject_enc = urllib.parse.quote(subject)
-        body_enc    = urllib.parse.quote(body)
-        mailto_href = f"mailto:?subject={subject_enc}&body={body_enc}"
-        st.markdown(
-            f'<a href="{mailto_href}" target="_blank">'
-            f'<button style="background:#1a73e8;color:white;border:none;'
-            f'padding:6px 16px;border-radius:4px;cursor:pointer;font-size:13px;">'
-            f'✉️ Open in Email App</button></a>',
-            unsafe_allow_html=True,
-        )
-
     with col2:
-        st.markdown("**📱 WhatsApp**")
-        st.text_area(
-            "WhatsApp message",
-            value=wa,
-            height=100,
-            key=f"wa_text_{client_name}",
-            label_visibility="collapsed",
+        _show_text("WhatsApp to send", approved["whatsapp"], 160)
+        words = len(approved["whatsapp"].split())
+        st.caption(f"{'🟢' if words <= 60 else '🔴'} {words}/60 words")
+        _link_button(
+            "💬 Open in WhatsApp", "#25D366",
+            f"https://wa.me/?text={urllib.parse.quote(approved['whatsapp'])}",
         )
-        word_count = len(wa.split())
-        color = "🟢" if word_count <= 60 else "🔴"
-        st.caption(f"{color} {word_count}/60 words")
+        st.caption("Choose the customer in WhatsApp, then press send.")
 
-        # wa.me deep link — opens WhatsApp with message pre-filled
-        # No API key, no internet required for encoding; only for delivery
-        wa_encoded = urllib.parse.quote(wa)
-        wa_href    = f"https://wa.me/?text={wa_encoded}"
-        st.markdown(
-            f'<a href="{wa_href}" target="_blank">'
-            f'<button style="background:#25D366;color:white;border:none;'
-            f'padding:6px 16px;border-radius:4px;cursor:pointer;font-size:13px;">'
-            f'💬 Open in WhatsApp</button></a>',
-            unsafe_allow_html=True,
-        )
-        st.caption(
-            "Opens WhatsApp with message pre-filled. "
-            "Add the client's number on your phone."
-        )
 
-    st.divider()
+def _show_text(label: str, text: str, height: int) -> None:
+    """Read-only text that wraps. The key follows the text, so it never goes stale."""
+    key = f"show_{hashlib.sha256((label + text).encode()).hexdigest()[:12]}"
+    st.text_area(label, value=text, height=height, disabled=True, key=key)
 
-    # Copy-friendly raw text
-    with st.expander("📋 Copy raw text"):
-        st.code(body, language=None)
-        st.code(wa, language=None)
 
-    st.caption(
-        "✅ All amounts verified against engine outputs. "
-        "Edit before sending if needed."
+def _link_button(label: str, colour: str, href: str) -> None:
+    st.markdown(
+        f'<a href="{href}" target="_blank">'
+        f'<button style="background:{colour};color:white;border:none;'
+        f'padding:6px 16px;border-radius:4px;cursor:pointer;font-size:13px;">'
+        f'{label}</button></a>',
+        unsafe_allow_html=True,
     )

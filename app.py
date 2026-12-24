@@ -301,6 +301,9 @@ else:
         "📂 Data",
     ])
 
+    if notice := narr.pop("notice", None):
+        st.success(notice)
+
     with tab1:
         dashboard.render(result, narr.get("dashboard"))
     with tab2:
@@ -331,10 +334,12 @@ else:
                 type=["csv"],
                 key="csv_receivables_upload",
                 label_visibility="collapsed",
-                help="Columns: client, amount, date, terms_days (optional)",
+                help="Columns: client, amount, date, and optionally terms_days and paid_date",
             )
             if csv_up is not None:
-                from data.csv_import import parse_csv, import_to_db
+                from data.csv_import import parse_csv
+                from core.ledger import import_invoices
+                from ui.refresh import show_import
                 rows, csv_errors = parse_csv(csv_up)
                 for e in csv_errors:
                     st.warning(e)
@@ -348,17 +353,12 @@ else:
                             "Amount":     format_inr(r["amount"]),
                             "Date":       str(r["issue_date"]),
                             "Terms (d)":  r["terms_days"],
+                            "Paid on":    str(r["paid_date"] or ""),
                         }
                         for r in rows
                     ])
                     st.dataframe(preview, use_container_width=True, hide_index=True)
                     if st.button("✅ Import to Ledger", key="btn_csv_import", type="primary"):
                         with get_session() as sess:
-                            inserted, db_errs = import_to_db(sess, rows)
-                        for e in db_errs:
-                            st.error(e)
-                        if not db_errs:
-                            st.success(f"Imported {inserted} receivables.")
-                            st.session_state.result     = None
-                            st.session_state.narratives = {}
-                            st.info("← Click Analyse to refresh.")
+                            done = import_invoices(sess, rows)
+                        show_import("Invoices", done)
