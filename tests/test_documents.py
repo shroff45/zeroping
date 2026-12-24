@@ -16,7 +16,7 @@ from core.ledger import open_invoices
 from core.recovery import (
     CaseDocument, CaseFacts, CaseInvoice, Enterprise, ParsedDocument, RecoveryCase,
 )
-from data.documents import MAX_BYTES, read_document
+from data.documents import MAX_BYTES, read_document, read_invoice
 from data.sample_case import sample_documents, sample_purchase_order
 from engine.document_check import check_documents, same_client, suggest_facts
 
@@ -427,3 +427,68 @@ def test_samples_are_identical_in_another_process():
     runs = {subprocess.run([sys.executable, "-c", f"import time; time.sleep({s}); {code}"],
                            capture_output=True, text=True, check=True).stdout for s in (0, 1.1)}
     assert len(runs) == 1
+
+
+# ── Scans and photos ──────────────────────────────────────────────────
+
+def _scan(text: str, kind: str) -> bytes:
+    """The page as a picture, slightly crooked like a real scan, with no text inside the file."""
+    import io
+    import pypdfium2
+    page = pypdfium2.PdfDocument(pdf(text))[0].render(scale=2).to_pil().rotate(0.7, fillcolor="white")
+    out = io.BytesIO()
+    page.convert("RGB").save(out, kind)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("name,kind", [("scan.pdf", "PDF"), ("photo.jpg", "JPEG")])
+def test_scan_is_read_and_flagged_for_checking(name, kind):
+    doc = read_document(name, _scan(INVOICE, kind))
+    assert doc.kind == "invoice"
+    assert (doc.fields["amount"], doc.fields["issue_date"]) == (185_000, "2026-05-14")
+    assert "Check every value" in doc.warnings[0]
+
+
+def test_scan_reader_never_needs_the_internet(monkeypatch):
+    import socket
+    from data import ocr
+    ocr._engine.cache_clear()
+    monkeypatch.setattr(socket.socket, "connect", lambda *a: pytest.fail("tried to connect"))
+    assert "INVOICE" in ocr.read_image(_scan(INVOICE, "PNG"))[0]
+
+
+# Faults found by running 626 real scanned receipts (SROIE) through the reader
+@pytest.mark.parametrize("line,amount", [
+    ("Total 2", None), ("Total In of GST 600", None), ("Total Included GST @ 6% 1.42", None),
+    ("Total Rs 33.92\nTotal Rounded Rs 33.90", 33.9), ("Net Total 343.95", 343.95), ("Total 185000", 185_000),
+])
+def test_totals_on_real_bills(line, amount):
+    assert read_invoice("a.txt", f"TAX INVOICE\n{line}\n".encode()).fields.get("amount") == amount
+
+
+@pytest.mark.parametrize("line,when", [
+    ("29-12-2017 20:17", "2017-12-29"), ("Date 29/12/201711:41", "2017-12-29"),
+    ("Due 29/12/2017", None), ("29/12/2017\n30/12/2017", None),
+])
+def test_invoice_date_without_a_label(line, when):
+    assert read_invoice("a.txt", f"TAX INVOICE\n{line}\n".encode()).fields.get("issue_date") == when
+
+
+# Wording taken from 33 real Indian GST invoices
+@pytest.mark.parametrize("lines,amount", [
+    ("G.Amt 707.10 SGST Amt. 41.58 IGST Amt. 0.00 Cr.Note Net. Amt.. 776.00", 776),
+    ("Rupees: Six Hundred Fifty Eight Only   To Pay   ..   658.00", 658),
+    ("Amt.:1082.00 /DBT", 1082),
+    ("Net Amount 5978.07\nRupees Five Thousand Nine Hundred Seventy Eight Only", 5978),
+    ("Rs. One Lakh Eighty Five Thousand Only", 185_000),
+    ("Rs. One Lakh Eihty Five Thousand Only", None),                  # misread word: no guess
+    ("Rupees Ninety Only\nGrand Total 658.00", None),                 # figures and words disagree
+])
+def test_amounts_on_real_gst_invoices(lines, amount):
+    assert read_invoice("a.txt", f"TAX INVOICE\n{lines}\n".encode()).fields.get("amount") == amount
+
+
+def test_title_buyer_and_number_on_one_line():
+    doc = read("Asha Pharma   TAX INVOICE   Inv. No.:56408/Credit\nPlot 9, Surat   M/s. 1032=Apex Medical   Date:25/11/2022\n")
+    assert (doc.kind, doc.fields["invoice_no"], doc.fields["client"], doc.fields["issue_date"]) == \
+        ("invoice", "56408", "Apex Medical", "2022-11-25")

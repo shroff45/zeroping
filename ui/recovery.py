@@ -120,12 +120,12 @@ def _documents(case: RecoveryCase, demo: bool) -> None:
             if c2.button("Add sample purchase order", key="sample_po"):
                 _add_files(cid, [sample_purchase_order()])
 
-        up = st.file_uploader("Add a document (text PDF, or a chat exported as .txt)",
+        up = st.file_uploader("Add a document (PDF, scan, photo, or a chat exported as .txt)",
                               key=f"case_upload_{cid}")
         if up is None:
             return
         data = up.getvalue()
-        parsed = read_document(up.name, data)
+        parsed = _read_once(up.name, data)
         for warning in parsed.warnings:
             st.warning(warning)
         kind = st.selectbox("What is this document?", list(KINDS), index=list(KINDS).index(parsed.kind),
@@ -146,6 +146,12 @@ def _documents(case: RecoveryCase, demo: bool) -> None:
             if added:
                 st.rerun()
             st.info("This file is already in the case.")
+
+
+@st.cache_data(show_spinner="Reading the file...", max_entries=20)
+def _read_once(name: str, data: bytes):
+    """Scans take a few seconds a page, and the screen redraws on every click."""
+    return read_document(name, data)
 
 
 def _correct_fields(kind: str, read: dict, version: str) -> dict:

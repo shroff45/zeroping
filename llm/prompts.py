@@ -85,8 +85,7 @@ def dashboard_messages(result: AnalysisResult) -> list[dict]:
         apex_block = (
             f"{apex.client}: "
             f"{format_inr(apex.invoice_amount)}, "
-            f"{apex.days_overdue} days overdue, "
-            f"t-score {apex.t_score:.1f} (threshold {apex.t_anomaly:.2f})"
+            f"{apex.days_since_issue} days since the invoice; {apex.why}"
         )
     else:
         apex_block = "No anomalous client detected."

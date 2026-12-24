@@ -98,6 +98,19 @@ class Anomaly(_Frozen):
     severity: Literal["NORMAL", "WATCH", "ANOMALY"]
     censored: bool               # True = still unpaid, t understates true delay
 
+    @property
+    def unusual(self) -> bool:
+        """Late compared with this customer's own past payments."""
+        return self.t_anomaly > 0 and self.t_score >= self.t_anomaly
+
+    @property
+    def why(self) -> str:
+        """Why it was flagged, in words the owner would use."""
+        late = f"{self.days_overdue} days past the due date"
+        if self.unusual:
+            return f"they usually pay in about {self.mean_days:.0f} days, and it is {late}"
+        return f"it is {late}"
+
 
 class AnomalyResult(_Frozen):
     anomalies: tuple[Anomaly, ...]

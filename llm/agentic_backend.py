@@ -291,8 +291,7 @@ class AgenticBackend:
             top = anomalous[0]
             return (
                 f"{top['client']} has not paid {top['amount_fmt']} "
-                f"in {top['days_since_issue']} days — "
-                f"t-score {top['t_score']:.1f} exceeds the {top['t_anomaly']:.2f} threshold."
+                f"in {top['days_since_issue']} days — {top['why']}."
             )
 
         if tool_name == "get_cashflow_projection":

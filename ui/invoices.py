@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import date
 
 import streamlit as st
@@ -15,7 +16,7 @@ from core.db import get_session
 from core.config import ANOMALY_MIN_HISTORY
 from core.schemas import AnalysisResult
 from core.money import format_inr
-from data.invoice_parser import parse_invoice_pdf
+from data.documents import read_invoice
 from data.csv_import import parse_csv
 from core.ledger import import_invoices
 from ui.ledger_forms import render_invoice_update, render_past_payment
@@ -49,32 +50,38 @@ def render(result: AnalysisResult) -> None:
 
 # ── Invoice upload helpers ────────────────────────────────────────────
 
+@st.cache_data(show_spinner="Reading the invoice...", max_entries=20)
+def _read_once(name: str, data: bytes):
+    return read_invoice(name, data)
+
+
 def _render_invoice_upload(as_of: date) -> None:
     """Upload section: PDF (single invoice) or CSV (bulk)."""
     with st.expander("➕ Upload Invoice / Add Receivable", expanded=False):
         up_tab_pdf, up_tab_csv, up_tab_past = st.tabs(
-            ["📄 PDF Invoice", "📊 CSV Bulk Import", "🕘 Past payment"]
+            ["📄 Invoice file", "📊 CSV Bulk Import", "🕘 Past payment"]
         )
         with up_tab_past:
             render_past_payment(as_of)
 
         # ── PDF invoice ───────────────────────────────────────────
         with up_tab_pdf:
-            st.caption("Upload a PDF invoice — client name, amount, and date are auto-detected.")
+            st.caption("Upload an invoice as a PDF, scan or photo. Check what was read before you add it.")
             pdf_file = st.file_uploader(
-                "Invoice PDF",
-                type=["pdf"],
+                "Invoice file",
+                type=["pdf", "jpg", "jpeg", "png", "webp"],
                 key="inv_pdf_upload",
                 label_visibility="collapsed",
             )
             if pdf_file:
-                with st.spinner("Parsing invoice…"):
-                    fields, errs = parse_invoice_pdf(pdf_file.getvalue())
+                parsed = _read_once(pdf_file.name, pdf_file.getvalue())
+                fields = parsed.fields
+                # New file, new widgets: otherwise the boxes keep the last invoice's values
+                file_id = hashlib.sha256(pdf_file.getvalue()).hexdigest()[:8]
+                for warning in parsed.warnings:
+                    st.warning(warning)
 
-                for e in errs:
-                    st.warning(e)
-
-                if fields:
+                if parsed.text:
                     # Editable preview — user can correct before saving
                     st.markdown("**Parsed fields — edit if needed:**")
                     c1, c2 = st.columns(2)
@@ -82,20 +89,21 @@ def _render_invoice_upload(as_of: date) -> None:
                         client_val = st.text_input(
                             "Client name",
                             value=fields.get("client") or "",
-                            key="inv_pdf_client",
+                            key=f"inv_pdf_client_{file_id}",
                         )
                         amount_val = st.number_input(
                             "Amount (₹)",
                             value=float(fields.get("amount") or 0),
                             min_value=0.0,
                             step=1000.0,
-                            key="inv_pdf_amount",
+                            key=f"inv_pdf_amount_{file_id}",
                         )
                     with c2:
                         date_val = st.date_input(
                             "Invoice date",
-                            value=fields.get("issue_date") or date.today(),
-                            key="inv_pdf_date",
+                            value=date.fromisoformat(fields["issue_date"]) if "issue_date" in fields else None,
+                            max_value=as_of,
+                            key=f"inv_pdf_date_{file_id}",
                         )
                         terms_val = st.number_input(
                             "Payment terms (days)",
@@ -103,7 +111,7 @@ def _render_invoice_upload(as_of: date) -> None:
                             min_value=1,
                             max_value=365,
                             step=1,
-                            key="inv_pdf_terms",
+                            key=f"inv_pdf_terms_{file_id}",
                         )
 
                     if st.button("✅ Add to Ledger", key="inv_pdf_confirm", type="primary"):
@@ -111,6 +119,8 @@ def _render_invoice_upload(as_of: date) -> None:
                             st.error("Client name cannot be empty.")
                         elif amount_val <= 0:
                             st.error("Amount must be > 0.")
+                        elif date_val is None:
+                            st.error("Enter the invoice date.")
                         else:
                             row = {
                                 "client":     client_val.strip(),

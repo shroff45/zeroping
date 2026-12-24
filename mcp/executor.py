@@ -92,6 +92,7 @@ class MCPToolExecutor:
                 "mean_days":      round(a.mean_days, 1),
                 "std_days":       round(a.std_days, 1),
                 "severity":       a.severity,
+                "why":            a.why,
                 "censored":       a.censored,
             })
         return {"invoices": invoices, "count": len(invoices)}

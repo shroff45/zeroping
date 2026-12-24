@@ -18,9 +18,6 @@ python -m venv .venv
 .venv/Scripts/activate          # Windows (git-bash: source .venv/Scripts/activate)
 pip install -r requirements.txt
 
-# Seed the demo database (run once)
-python data/seed.py
-
 # Run the app
 streamlit run app.py
 ```
@@ -45,15 +42,17 @@ To prepare the AI text in advance, start Ollama and run `python warm_cache.py`.
 
 1. **Documents** (`data/documents.py`, `engine/document_check.py`): reads the invoice,
    purchase order, delivery proof and messages, and lists what is missing or does not agree.
-   Text PDFs and `.txt` chats only; there is no OCR for scans.
+   Scans and photos are read on this computer (`data/ocr.py`). Unclear values are left blank;
+   the owner must check the rest. Handwriting and Hindi scans are not read reliably.
 2. **MSMED Act check and interest** (`engine/msmed.py`): uses the dated rules in
    `data/legal_rules.json`.
 3. **Reminders** (`llm/reminders.py`): polite, firm, then final, in English or Hindi.
    The owner approves the wording.
 4. **Claim file** (`engine/claim_file.py`): a ZIP for a CA or lawyer to review.
 
-**Not confirmed yet:** no rule or rate in `legal_rules.json` has been checked against an
-official source, and no Hindi speaker has reviewed the Hindi text. This is not legal advice.
+**Checked:** the RBI Bank Rates on rbi.org.in, and sections 2(b) and 15 to 18 in the 2006 text on
+India Code. **Not confirmed yet:** the wording of the 2026 amendment, which suppliers are covered, and
+the Hindi text, which no Hindi speaker has reviewed. This is not legal advice.
 
 ## Tests
 

@@ -30,7 +30,11 @@ def check(enterprise=PRIYA, f=FACTS, invoice=APEX, as_of=AS_OF, **changes):
 def test_every_rule_has_a_source_and_nothing_is_overclaimed():
     assert RULES["reviewed_by_professional"] is False
     for item in RULES["rules"] + RULES["bank_rates"]:
-        assert item["source"].startswith("https://") and item["confirmed"] is False
+        assert item["source"].startswith("https://")
+    assert all(rate["confirmed"] for rate in RULES["bank_rates"])            # read on rbi.org.in
+    unconfirmed = {rule["id"] for rule in RULES["rules"] if not rule["confirmed"]}
+    assert unconfirmed == {"covered_sizes", "uncovered_activities", "registration_before_contract"}
+    assert RULES["amendment"]["confirmed"] is False
     assert RULES["amendment"]["status"] == "partly_in_force"
 
 
@@ -157,6 +161,10 @@ def test_date_before_the_first_rate_is_an_error():
 def test_interest_caveats():
     def text(as_of):
         return " ".join(calculate_interest(APEX, date(2026, 6, 14), as_of, RULES).caveats)
-    assert "Bank Rate" in text(AS_OF) and "CA or lawyer" in text(AS_OF) and "Amendment" in text(AS_OF)
+    assert "CA or lawyer" in text(AS_OF) and "Amendment" in text(AS_OF)
+    assert "not yet checked against the RBI" not in text(AS_OF)
+    unread = {**RULES, "bank_rates": [{**r, "confirmed": False} for r in RULES["bank_rates"]]}
+    caveats = calculate_interest(APEX, date(2026, 6, 14), AS_OF, unread).caveats
+    assert any("not yet checked against the RBI" in c for c in caveats)
     assert "15 Oct 2026" not in text(AS_OF) and "15 Oct 2026" in text(date(2026, 10, 16))
     assert "later change" not in text(AS_OF) and "later change" in text(date(2027, 1, 5))

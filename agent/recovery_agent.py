@@ -113,6 +113,8 @@ def _delay(result: AnalysisResult, inv: CaseInvoice, as_of: date) -> tuple[int, 
     found: Anomaly | None = next(
         (a for a in result.anomalies.anomalies
          if (a.client, a.invoice_amount, a.days_since_issue) == (inv.client, inv.amount, age)), None)
+    if found and found.severity == "ANOMALY" and not found.unusual:
+        return 0, "That is a long delay, whatever their past payments."
     if found is None or found.t_anomaly == 0:      # the engine had too few payments to compare
         return 1, "There are too few past payments to say if this is unusual."
     usual = f"They usually pay in about {found.mean_days:.0f} days and this is day {age}"

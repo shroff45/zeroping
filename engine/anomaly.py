@@ -24,6 +24,11 @@
 #   right-censored: the client MIGHT pay tomorrow. We flag this.
 #   censored=True means t_score understates the true delay.
 #
+# LONG OVERDUE:
+#   Real payment records showed a buyer who took 8 to 206 days on credit.
+#   Their spread is so wide that no delay looks unusual, so an invoice more
+#   than LONG_OVERDUE_DAYS past due is flagged whatever the history says.
+#
 # GATES:
 #   G04: Apex Builders → severity == "ANOMALY"
 #   G05: Apex t_score > t_anomaly threshold (dynamic)
@@ -38,7 +43,7 @@ import math
 from scipy.stats import t as t_dist
 
 from core.schemas import CompanySnapshot, Anomaly, AnomalyResult
-from core.config import ANOMALY_MIN_HISTORY
+from core.config import ANOMALY_MIN_HISTORY, LONG_OVERDUE_DAYS
 
 # Payment days are whole numbers, so never assume a customer is more regular than this.
 MIN_STD_DAYS = 1.0
@@ -69,8 +74,9 @@ def detect_anomalies(snap: CompanySnapshot) -> AnomalyResult:
             days_since = (snap.as_of - recv.issue_date).days
 
             # Days overdue for UI urgency (separate from anomaly metric)
-            due = recv.issue_date.days + recv.terms_days if hasattr(recv.issue_date, 'days') else None
             days_overdue = max(0, (snap.as_of - recv.issue_date).days - recv.terms_days)
+
+            long_overdue = days_overdue > LONG_OVERDUE_DAYS
 
             # Censored: invoice still unpaid → t understates delay
             censored = True  # all receivables in snap are open (paid_date=NULL)
@@ -87,7 +93,7 @@ def detect_anomalies(snap: CompanySnapshot) -> AnomalyResult:
                     t_anomaly=0.0,
                     mean_days=float(recv.terms_days),
                     std_days=0.0,
-                    severity="WATCH",
+                    severity="ANOMALY" if long_overdue else "WATCH",
                     censored=censored,
                 ))
                 continue
@@ -108,7 +114,7 @@ def detect_anomalies(snap: CompanySnapshot) -> AnomalyResult:
             t_watch_thresh   = t_dist.ppf(0.85, df)   # 85th percentile
             t_anomaly_thresh = t_dist.ppf(0.95, df)   # 95th percentile
 
-            if t_score >= t_anomaly_thresh:
+            if t_score >= t_anomaly_thresh or long_overdue:
                 severity = "ANOMALY"
             elif t_score >= t_watch_thresh:
                 severity = "WATCH"

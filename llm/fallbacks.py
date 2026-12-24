@@ -61,8 +61,7 @@ def dashboard_fallback(result: AnalysisResult) -> dict:
     if apex:
         finding_1 = (
             f"{apex.client} has not paid {format_inr(apex.invoice_amount)} in "
-            f"{apex.days_overdue} days — "
-            f"t-score {apex.t_score:.2f} exceeds their {apex.t_anomaly:.2f} threshold."
+            f"{apex.days_since_issue} days — {apex.why}."
         )
     else:
         finding_1 = (

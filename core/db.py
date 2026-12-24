@@ -21,9 +21,23 @@ def _apply_pragmas(conn, _):
     cursor.close()
 
 
+def _start_with_sample() -> None:
+    """First launch: open the sample business. A ledger holding any table is never replaced."""
+    if DB_PATH.exists():
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            if conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                return
+        finally:
+            conn.close()
+    if GOLDEN_PATH.exists():
+        shutil.copy(GOLDEN_PATH, DB_PATH)
+
+
 def get_engine() -> sa.Engine:
     global _engine
     if _engine is None:
+        _start_with_sample()
         _engine = sa.create_engine(
             f"sqlite:///{DB_PATH}",
             connect_args={"check_same_thread": False},

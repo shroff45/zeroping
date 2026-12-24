@@ -225,6 +225,28 @@ def test_prepared_ai_text_is_found_by_the_app(tmp_path, monkeypatch):
     assert cache.get(key)
 
 
+# Days a real shop took to pay its suppliers, from payment dates written on the invoices
+REAL_DELAYS = (108, 59, 39, 142, 206, 8, 91, 58, 45, 48, 116)
+
+
+@pytest.mark.parametrize("history", [REAL_DELAYS, REAL_DELAYS[:1], ()])
+def test_long_overdue_is_flagged_even_if_the_customer_is_always_irregular(history):
+    from datetime import timedelta
+    from core.schemas import PaymentRecord, Receivable
+    from engine.anomaly import detect_anomalies
+    base = make_fixture_snapshot()
+
+    def severity(overdue):
+        found = detect_anomalies(base.model_copy(update=dict(
+            receivables=(Receivable(client="B", amount=1000.0, terms_days=30,
+                                    issue_date=base.as_of - timedelta(days=30 + overdue)),),
+            payment_history=tuple(PaymentRecord(client="B", days_to_pay=d) for d in history)))).anomalies[0]
+        return found.severity, found.why
+
+    assert severity(45)[0] != "ANOMALY"
+    assert severity(46) == ("ANOMALY", "it is 46 days past the due date")
+
+
 def test_uploaded_csv_can_be_read_again():
     """Streamlit hands back the same file object after a button click."""
     from io import BytesIO
@@ -286,3 +308,23 @@ def test_under_15_days_of_cash_is_critical_whatever_the_score(days, critical):
     assert liq.risk_score >= 25
     assert (liq.risk_level == "CRITICAL") is critical
     assert liq.short_runway is critical
+
+
+def test_first_launch_opens_the_sample_and_never_replaces_a_ledger(tmp_path, monkeypatch):
+    import sqlite3
+    import core.db as db
+    for name, before in (("missing", None), ("empty", ""), ("other", "CREATE TABLE mine (x)")):
+        path = tmp_path / f"{name}.db"
+        if before is not None:
+            conn = sqlite3.connect(path)
+            conn.execute(before) if before else path.touch()
+            conn.commit()
+            conn.close()
+        monkeypatch.setattr(db, "DB_PATH", path)
+        monkeypatch.setattr(db, "_engine", None)
+        db._start_with_sample()
+        conn = sqlite3.connect(path)
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        conn.close()
+        assert ("company" in tables) is (name != "other")
+        assert ("mine" in tables) is (name == "other")
