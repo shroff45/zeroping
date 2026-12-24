@@ -37,7 +37,6 @@ from decimal import Decimal
 
 from core.schemas import CompanySnapshot, AnomalyResult, LiquidityResult
 from core.config import (
-    MIN_CASH_BUFFER,
     WEIGHT_RUNWAY, WEIGHT_RQ, WEIGHT_QR, WEIGHT_DSO,
     RUNWAY_SCORE_CAP, DSO_SCORE_CAP, DSO_MONTHS, CRITICAL_RUNWAY_DAYS,
 )
@@ -63,7 +62,7 @@ def score_liquidity(
         # ── Cast to Decimal immediately ───────────────────────────
         cash            = to_decimal(snap.cash_balance)
         daily_burn      = to_decimal(snap.monthly_costs) / Decimal("30")
-        min_buffer      = to_decimal(MIN_CASH_BUFFER)
+        min_buffer      = to_decimal(snap.min_buffer)
 
         # ── Total AR (all open receivables) ───────────────────────
         total_ar = d_sum(r.amount for r in snap.receivables)

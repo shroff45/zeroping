@@ -234,9 +234,9 @@ def test_G17_sharma_deferred(decisions):
 
 
 def test_G18_spendable_now(result, snap):
-    """G18: spendable_now = cash_balance - MIN_CASH_BUFFER."""
-    from core.config import MIN_CASH_BUFFER
-    expected = snap.cash_balance - MIN_CASH_BUFFER
+    """G18: spendable_now = cash_balance - snap.min_buffer."""
+
+    expected = snap.cash_balance - snap.min_buffer
     assert result.payments.spendable_now == pytest.approx(expected, abs=1.0), (
         f"spendable_now = {result.payments.spendable_now}, "
         f"expected {expected}."
@@ -269,7 +269,7 @@ def test_G20_milp_in_optimizer():
 def test_G21_gst_calendar_has_events(result):
     """G21: GST calendar has at least one event."""
     assert len(result.gst_calendar.events) > 0, (
-        "No GST events found. Check GST_ANNUAL_DATES in config.py."
+        "No GST events found. Check engine/gst.py."
     )
 
 

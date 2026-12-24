@@ -17,7 +17,6 @@ import streamlit as st
 
 from core.schemas import AnalysisResult, PaymentDecision
 from core.money import format_inr
-from core.config import MIN_CASH_BUFFER
 from ui.ledger_forms import render_bills
 
 
@@ -33,7 +32,7 @@ def render(result: AnalysisResult) -> None:
         label="Spendable now",
         value=format_inr(plan.spendable_now),
         help=(
-            f"Cash balance minus ₹{MIN_CASH_BUFFER:,} minimum buffer. "
+            f"Cash balance minus {format_inr(result.snapshot.min_buffer)} minimum buffer. "
             f"Never spend below the buffer."
         ),
     )
@@ -107,8 +106,8 @@ def render(result: AnalysisResult) -> None:
             "after buffer. Blocked until collections arrive.\n\n"
             "**DEFER rule:** Flexible payable. "
             "Negotiate with vendor — preserve runway first.\n\n"
-            f"**Buffer:** ₹{MIN_CASH_BUFFER:,} is always preserved. "
-            "This is a fixed safety margin, not a percentage of burn."
+            f"**Buffer:** {format_inr(result.snapshot.min_buffer)} is always preserved. "
+            "You can change it under Business details in the Data tab."
         )
 
     # ── Cash waterfall ────────────────────────────────────────
@@ -146,7 +145,6 @@ def _render_waterfall(result: AnalysisResult) -> None:
     Show cash balance after each PAY_NOW transaction.
     Deterministic — uses cash_after from optimizer output.
     """
-    from core.config import MIN_CASH_BUFFER
 
     pay_now = [
         d for d in result.payments.decisions
@@ -157,7 +155,7 @@ def _render_waterfall(result: AnalysisResult) -> None:
         st.caption("No PAY_NOW transactions in current plan.")
         return
 
-    approx_start = result.payments.spendable_now + MIN_CASH_BUFFER
+    approx_start = result.payments.spendable_now + result.snapshot.min_buffer
 
     rows = [f"**Start:** {format_inr(approx_start)}"]
     for d in pay_now:
@@ -166,7 +164,7 @@ def _render_waterfall(result: AnalysisResult) -> None:
             f"= **{format_inr(d.cash_after)}** remaining"
         )
     rows.append(
-        f"\n**Buffer protected:** {format_inr(MIN_CASH_BUFFER)} "
+        f"\n**Buffer protected:** {format_inr(result.snapshot.min_buffer)} "
         f"minimum always reserved."
     )
 

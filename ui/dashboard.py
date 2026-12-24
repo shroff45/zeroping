@@ -45,9 +45,7 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
         )
 
     # ── Stat cards ────────────────────────────────────────────
-    # Cash balance: spendable_now + buffer (snapshot not on result)
-    from core.config import MIN_CASH_BUFFER
-    approx_cash = result.payments.spendable_now + MIN_CASH_BUFFER
+    approx_cash = result.snapshot.cash_balance
 
     c1, c2, c3, c4 = st.columns(4)
 
@@ -308,7 +306,9 @@ def _render_gst_panel(result: AnalysisResult) -> None:
             )
 
         st.caption(
-            "Dates from CBIC standard schedule. "
+            "Usual dates for businesses that file every month. Quarterly (QRMP) filers "
+            "usually have the 22nd or 24th after each quarter. Dates can be extended, "
+            "so check the GST portal. "
             "Amounts shown only when a matching payable row exists."
         )
 

@@ -62,18 +62,8 @@ SCORE_THRESHOLDS = {"CRITICAL": 25, "HIGH": 50, "MODERATE": 75}
 OPTIMIZER_HARD_DAYS = 7   # Non-flexible bills due in ≤ this many days are forced
 
 # ── GST CALENDAR (B24) ───────────────────────────────────────────────
-# Standard due dates — [VERIFY against CBIC for current FY]
-GST_ANNUAL_DATES = [
-    ("GSTR-3B (Jul)", 20),    # 20th of following month
-    ("GSTR-3B (Aug)", 20),
-    ("GSTR-3B (Sep)", 20),
-    ("GSTR-3B (Oct)", 20),
-    ("GSTR-3B (Nov)", 20),
-    ("GSTR-3B (Dec)", 20),
-    ("GSTR-3B (Jan)", 20),
-    ("GSTR-3B (Feb)", 20),
-    ("GSTR-3B (Mar)", 20),
-]
+# Monthly GSTR-3B is usually due on the 20th of the month AFTER the one it covers.
+GSTR3B_DUE_DAY = 20
 GST_URGENT_DAYS   = 7
 GST_UPCOMING_DAYS = 30
 

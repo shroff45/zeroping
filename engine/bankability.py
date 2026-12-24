@@ -86,13 +86,12 @@ def bankability_score(
                 f"(collect faster or extend payable terms)"
             )
 
-        # ── Deduction 5: No Udyam registration (assumed for demo) ─
-        # In production: read from snap.company_meta.udyam_registered
-        # For demo: assume not registered (adds pressure, realistic)
-        score -= 10
-        blockers.append(
-            "No Udyam registration detected — required for CGTMSE and priority sector lending"
-        )
+        # ── Deduction 5: No Udyam registration on record ─
+        if not snap.udyam_number:
+            score -= 10
+            blockers.append(
+                "No Udyam registration recorded — required for CGTMSE and priority sector lending"
+            )
 
         score = max(0, score)
 

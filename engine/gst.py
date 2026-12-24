@@ -1,66 +1,32 @@
 # engine/gst.py
+# Upcoming monthly GSTR-3B returns. Assumes a monthly filer and no extension.
 
 from datetime import date, timedelta
-from core.schemas import CompanySnapshot, GSTEvent, GSTCalendar
-from core.config import GST_ANNUAL_DATES, GST_URGENT_DAYS, GST_UPCOMING_DAYS
+
+from core.config import GSTR3B_DUE_DAY, GST_UPCOMING_DAYS, GST_URGENT_DAYS
+from core.schemas import CompanySnapshot, GSTCalendar, GSTEvent
+
 
 def gst_calendar(snap: CompanySnapshot) -> GSTCalendar:
+    """
+    Returns due within 90 days. Past ones are left out, because the app cannot
+    know whether they were filed.
+    """
     events = []
-    # Simplified mapping for demo purposes.
-    month_map = {
-        "Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
-        "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12
-    }
-    
-    for desc, dom in GST_ANNUAL_DATES:
-        try:
-            # Extract month from desc e.g. "GSTR-3B (Jul)"
-            month_str = desc.split("(")[1].split(")")[0]
-            m = month_map[month_str]
-        except (IndexError, KeyError):
+    for offset in range(4):
+        years, month0 = divmod(snap.as_of.month - 1 + offset, 12)
+        due = date(snap.as_of.year + years, month0 + 1, GSTR3B_DUE_DAY)
+        days = (due - snap.as_of).days
+        if not 0 <= days <= 90:
             continue
-            
-        # Calculate date for this year
-        y = snap.as_of.year
-        event_date = date(y, m, dom)
-        
-        # If it's already past by more than 30 days, check next year
-        if event_date < snap.as_of - timedelta(days=30):
-            event_date = date(y + 1, m, dom)
-            
-        days_until = (event_date - snap.as_of).days
-        
-        if days_until < 0:
-            urgency = "OVERDUE"
-        elif days_until <= GST_URGENT_DAYS:
-            urgency = "URGENT"
-        elif days_until <= GST_UPCOMING_DAYS:
-            urgency = "UPCOMING"
-        else:
-            urgency = "FUTURE"
-            
-        # Optional: check if there's a payable row matching this
-        amount = None
-        for p in snap.payables:
-            if p.category == "tax" and p.due_date == event_date:
-                amount = p.amount
-                break
-                
+        covers = due.replace(day=1) - timedelta(days=1)   # the month before
         events.append(GSTEvent(
-            description=desc,
-            due_date=event_date,
-            amount=amount,
-            days_until_due=days_until,
-            urgency=urgency
+            description=f"GSTR-3B for {covers:%b %Y}",
+            due_date=due,
+            amount=next((p.amount for p in snap.payables
+                         if p.category == "tax" and p.due_date == due), None),
+            days_until_due=days,
+            urgency="URGENT" if days <= GST_URGENT_DAYS
+                    else "UPCOMING" if days <= GST_UPCOMING_DAYS else "FUTURE",
         ))
-        
-    events = sorted(events, key=lambda e: e.due_date)
-    
-    # Filter to only relevant upcoming or overdue events (e.g., next 90 days)
-    upcoming_events = [e for e in events if -30 <= e.days_until_due <= 90]
-    next_due = upcoming_events[0] if upcoming_events else None
-    
-    return GSTCalendar(
-        events=tuple(upcoming_events),
-        next_due=next_due
-    )
+    return GSTCalendar(events=tuple(events), next_due=events[0] if events else None)

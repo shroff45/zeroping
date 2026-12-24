@@ -119,6 +119,13 @@ def mark_invoice_paid(session: Session, invoice_id: int, paid_date: date, to_cas
 
 
 def delete_invoice(session: Session, invoice_id: int) -> None:
+    """Remove an invoice added by mistake. Refused while it still has case documents."""
+    if session.execute(
+        sa.text("SELECT 1 FROM case_documents WHERE receivable_id = :i"), {"i": invoice_id}
+    ).scalar():
+        raise ValueError("This invoice has documents in its recovery case. Remove them first.")
+    for table in ("case_events", "case_facts"):
+        session.execute(sa.text(f"DELETE FROM {table} WHERE receivable_id = :i"), {"i": invoice_id})
     session.execute(
         sa.text("DELETE FROM receivables WHERE id = :i AND paid_date IS NULL"), {"i": invoice_id}
     )

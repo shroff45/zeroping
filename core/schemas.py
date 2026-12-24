@@ -14,6 +14,9 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
+from core.config import MIN_CASH_BUFFER
+
+
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
@@ -57,6 +60,8 @@ class CompanySnapshot(_Frozen):
     company_name: str
     cash_balance: float
     monthly_costs: float = Field(gt=0)      # used for runway and DPO
+    min_buffer: float = Field(default=MIN_CASH_BUFFER, ge=0)   # never plan to spend below this
+    udyam_number: str | None = None
     recurring_outflows: tuple[RecurringOutflow, ...]
     receivables: tuple[Receivable, ...]
     payables: tuple[Payable, ...]
@@ -233,7 +238,7 @@ def make_fixture_snapshot() -> CompanySnapshot:
                 flexible=False,
             ),
             Payable(
-                payee="GST Q1 FY27",
+                payee="GST July 2026",
                 amount=28_000.0,
                 due_date=date(2026, 8, 20),
                 category="tax",

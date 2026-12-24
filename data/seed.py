@@ -41,8 +41,11 @@ FINAL CASH BALANCE: 117000.0 (tuned for G14/G15 gate compliance)
 """
 
 import sqlite3
+import sys
 from pathlib import Path
 from datetime import date, timedelta
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # run as a script
 
 DEMO_DATE = date(2026, 7, 18)
 DB_PATH   = Path("data/ledgeai.db")
@@ -65,7 +68,12 @@ def seed() -> None:
             cash_balance TEXT    NOT NULL,
             name          TEXT,
             as_of_date    TEXT,             -- fixed date for the demo; NULL = today
-            monthly_costs TEXT
+            monthly_costs TEXT,
+            udyam_number  TEXT,
+            udyam_date    TEXT,
+            size          TEXT,
+            activity      TEXT,
+            min_buffer    TEXT              -- NULL = the default in core/config.py
         );
         CREATE TABLE recurring_outflows (
             id           INTEGER PRIMARY KEY,
@@ -108,6 +116,9 @@ def seed() -> None:
         );
     """)
 
+    from core.db import CASE_TABLES
+    conn.executescript(CASE_TABLES)
+
     # ── Company ───────────────────────────────────────────────────────
     # Cash balance tuned: ₹1,17,000
     #   Spendable = 117000 - 50000 (buffer) = 67000
@@ -117,7 +128,7 @@ def seed() -> None:
     #   Sharma Timber (flexible, 35000) → DEFER (HIGH/CRITICAL) → G17 ✓
     # Monthly costs: rent 45,000 + salaries 1,20,000 + broadband 4,500
     conn.execute(
-        "INSERT INTO company VALUES (1, '117000.0', 'Priya Designs', ?, '169500.0')",
+        "INSERT INTO company (id, cash_balance, name, as_of_date, monthly_costs) VALUES (1, '117000.0', 'Priya Designs', ?, '169500.0')",
         (DEMO_DATE.isoformat(),),
     )
     # Rent and salaries are one-off payables below. Never list a cost in both places.
@@ -160,7 +171,7 @@ def seed() -> None:
     )
     # GST — non-flexible tax obligation — far enough out (Aug 20)
     conn.execute(
-        "INSERT INTO payables VALUES (4,'GST Q1 FY27','28000.0',?,'tax',0,NULL)",
+        "INSERT INTO payables VALUES (4,'GST July 2026','28000.0',?,'tax',0,NULL)",
         ("2026-08-20",)
     )
 

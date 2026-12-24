@@ -17,7 +17,7 @@
 #     x_i = 0 → schedule or defer
 #
 #   CONSTRAINTS:
-#     C1: Σ(amount_i × x_i) ≤ cash - MIN_CASH_BUFFER  (cash floor)
+#     C1: Σ(amount_i × x_i) ≤ cash - snap.min_buffer  (cash floor)
 #     C2: x_i = 1  for hard non-flexible bills due ≤ HARD_DAYS  (forced payment)
 #
 #   PRIORITY WEIGHTS (for objective):
@@ -68,7 +68,7 @@ from core.schemas import (
     PaymentDecision,
     PaymentPlan,
 )
-from core.config import MIN_CASH_BUFFER, OPTIMIZER_HARD_DAYS
+from core.config import OPTIMIZER_HARD_DAYS
 from core.money import to_decimal, format_inr
 
 # Anomaly import for blocker identification
@@ -85,7 +85,7 @@ def optimize_payments(
     MILP-based payment scheduler.
 
     Maximize total payment throughput subject to:
-      (C1) cash remains above MIN_CASH_BUFFER after all payments
+      (C1) cash remains above snap.min_buffer after all payments
       (C2) non-flexible bills due in ≤ HARD_DAYS are forced into solution
 
     See module docstring for full MILP formulation.
@@ -102,7 +102,7 @@ def optimize_payments(
 
     # Spendable budget (cash above the non-negotiable buffer)
     cash         = to_decimal(snap.cash_balance)
-    buffer       = to_decimal(MIN_CASH_BUFFER)
+    buffer       = to_decimal(snap.min_buffer)
     spendable    = cash - buffer
 
     payables     = list(snap.payables)
@@ -259,7 +259,7 @@ def _solve_milp(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "SCHEDULED",
-                    reason    = _scheduled_reason(anomalous, p, running_cash),
+                    reason    = _scheduled_reason(anomalous, p, running_cash - (cash - spendable)),
                     cash_after= None,
                 ))
 
@@ -307,7 +307,7 @@ def _greedy_fallback(
         days_until = (p.due_date - as_of).days
 
         if not p.flexible:
-            can_afford = p.amount <= (running_cash - float(to_decimal(str(MIN_CASH_BUFFER))))
+            can_afford = p.amount <= (running_cash - (cash - spendable))
             if can_afford:
                 running_cash -= p.amount
                 decisions.append(PaymentDecision(
@@ -324,7 +324,7 @@ def _greedy_fallback(
                     amount    = p.amount,
                     due_date  = p.due_date,
                     action    = "SCHEDULED",
-                    reason    = _scheduled_reason(anomalous, p, running_cash),
+                    reason    = _scheduled_reason(anomalous, p, running_cash - (cash - spendable)),
                     cash_after= None,
                 ))
         else:
@@ -337,7 +337,7 @@ def _greedy_fallback(
                     reason    = "flexible — negotiate extra time, preserve runway",
                     cash_after= None,
                 ))
-            elif p.amount <= (running_cash - MIN_CASH_BUFFER):
+            elif p.amount <= (running_cash - (cash - spendable)):
                 running_cash -= p.amount
                 decisions.append(PaymentDecision(
                     payee     = p.payee,
@@ -364,8 +364,10 @@ def _greedy_fallback(
 # Engine-written. ≤ 90 chars. No LLM involved.
 
 def _pay_now_reason(days_until: int) -> str:
-    if days_until <= 0:
+    if days_until < 0:
         return "overdue — pay immediately"
+    if days_until == 0:
+        return "due today"
     if days_until <= 2:
         return f"due in {days_until}d — pay today"
     if days_until <= 7:
@@ -376,7 +378,7 @@ def _pay_now_reason(days_until: int) -> str:
 def _scheduled_reason(
     anomalous: dict,
     payable,
-    running_cash: float,
+    left_to_spend: float,
 ) -> str:
     """
     Explain why this bill cannot be paid right now.
@@ -391,7 +393,7 @@ def _scheduled_reason(
             f"{format_inr(blocker.invoice_amount)} first"
         )
     else:
-        shortfall = payable.amount - (running_cash - MIN_CASH_BUFFER)
+        shortfall = payable.amount - left_to_spend
         reason = f"shortfall {format_inr(shortfall)} — awaiting collections"
 
     return reason[:90]

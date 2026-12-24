@@ -14,6 +14,7 @@ from datetime import date
 import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
+from core.config import MIN_CASH_BUFFER
 from core.schemas import (
     CompanySnapshot,
     MonthlyNet,
@@ -22,6 +23,12 @@ from core.schemas import (
     Receivable,
     RecurringOutflow,
 )
+
+
+def company_as_of(session: Session, today: date | None = None) -> date:
+    """The fixed date of the sample business, or today."""
+    fixed = session.execute(sa.text("SELECT as_of_date FROM company WHERE id = 1")).scalar()
+    return date.fromisoformat(fixed) if fixed else (today or date.today())
 
 
 def load_snapshot(session: Session, today: date | None = None) -> CompanySnapshot:
@@ -41,7 +48,7 @@ def load_snapshot(session: Session, today: date | None = None) -> CompanySnapsho
 
     # ── Company ──────────────────────────────────────────────────
     cash_row = session.execute(
-        sa.text("SELECT cash_balance, name, as_of_date, monthly_costs FROM company WHERE id = 1")
+        sa.text("SELECT cash_balance, name, min_buffer, monthly_costs, udyam_number FROM company WHERE id = 1")
     ).fetchone()
 
     if cash_row is None:
@@ -49,7 +56,7 @@ def load_snapshot(session: Session, today: date | None = None) -> CompanySnapsho
             "Company row missing. Run data/seed.py first."
         )
     cash_balance = float(cash_row[0])
-    as_of = date.fromisoformat(cash_row[2]) if cash_row[2] else (today or date.today())
+    as_of = company_as_of(session, today)
 
     cost_rows = session.execute(sa.text(
         "SELECT name, amount, day_of_month FROM recurring_outflows ORDER BY id"
@@ -129,6 +136,8 @@ def load_snapshot(session: Session, today: date | None = None) -> CompanySnapsho
         company_name=cash_row[1],
         cash_balance=cash_balance,
         monthly_costs=float(cash_row[3]),
+        min_buffer=MIN_CASH_BUFFER if cash_row[2] is None else float(cash_row[2]),
+        udyam_number=cash_row[4],
         recurring_outflows=tuple(
             RecurringOutflow(name=r[0], amount=float(r[1]), day_of_month=int(r[2]))
             for r in cost_rows
@@ -160,10 +169,12 @@ def start_own_ledger(session: Session, name: str, cash: float, costs: list[Cost]
         raise ValueError("Enter your business name.")
     rows = _checked_costs(costs)
 
-    for table in ("receivables", "payables", "payment_history", "monthly_history", "clients"):
+    for table in ("case_events", "case_documents", "case_facts", "receivables", "payables", "payment_history", "monthly_history", "clients"):
         session.execute(sa.text(f"DELETE FROM {table}"))
     session.execute(
-        sa.text("UPDATE company SET name = :n, cash_balance = :c, as_of_date = NULL WHERE id = 1"),
+        sa.text("UPDATE company SET name = :n, cash_balance = :c, as_of_date = NULL, "
+                "udyam_number = NULL, udyam_date = NULL, size = NULL, activity = NULL, min_buffer = NULL "
+                "WHERE id = 1"),
         {"n": name.strip(), "c": str(cash)},
     )
     _write_costs(session, rows)
@@ -173,6 +184,14 @@ def start_own_ledger(session: Session, name: str, cash: float, costs: list[Cost]
 def update_costs(session: Session, costs: list[Cost]) -> None:
     """Replace the regular monthly costs. Nothing else in the ledger changes."""
     _write_costs(session, _checked_costs(costs))
+    session.commit()
+
+
+def update_buffer(session: Session, amount: float) -> None:
+    """The cash the owner never wants to go below."""
+    if amount < 0:
+        raise ValueError("The safety buffer cannot be negative.")
+    session.execute(sa.text("UPDATE company SET min_buffer = :b WHERE id = 1"), {"b": str(amount)})
     session.commit()
 
 
