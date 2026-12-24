@@ -24,9 +24,10 @@
 #   score >= 50  → MODERATE
 #   score >= 25  → HIGH
 #   score <  25  → CRITICAL
+#   runway under CRITICAL_RUNWAY_DAYS → CRITICAL, whatever the score
 #
 # GATES:
-#   G01: risk_level == "HIGH"
+#   G01: risk_level == "CRITICAL" (short runway)
 #   G02: 25 <= risk_score < 50
 #   G03: runway_days between 11 and 22 (tuned per seed cash)
 
@@ -38,7 +39,7 @@ from core.schemas import CompanySnapshot, AnomalyResult, LiquidityResult
 from core.config import (
     MIN_CASH_BUFFER,
     WEIGHT_RUNWAY, WEIGHT_RQ, WEIGHT_QR, WEIGHT_DSO,
-    RUNWAY_SCORE_CAP, DSO_SCORE_CAP, DSO_MONTHS,
+    RUNWAY_SCORE_CAP, DSO_SCORE_CAP, DSO_MONTHS, CRITICAL_RUNWAY_DAYS,
 )
 from core.money import to_decimal, safe_divide, d_sum
 
@@ -167,7 +168,11 @@ def score_liquidity(
         risk_score = max(0, min(100, risk_score))
 
         # ── Risk level ────────────────────────────────────────────
-        if risk_score >= 75:
+        # An average can hide an emergency, so a short runway decides alone
+        short_runway = runway_raw < CRITICAL_RUNWAY_DAYS
+        if short_runway:
+            risk_level = "CRITICAL"
+        elif risk_score >= 75:
             risk_level = "LOW"
         elif risk_score >= 50:
             risk_level = "MODERATE"
@@ -187,6 +192,7 @@ def score_liquidity(
             risk_score=risk_score,
             risk_level=risk_level,
             runway_days=round(runway_days, 1),
+            short_runway=short_runway,
             quick_ratio=round(quick_ratio, 3),
             dso_days=round(dso_days, 1),
             dpo_days=round(dpo_days, 1),

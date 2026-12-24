@@ -71,6 +71,7 @@ class LiquidityResult(_Frozen):
     risk_level: Literal["LOW", "MODERATE", "HIGH", "CRITICAL"]
     runway_days: float
     quick_ratio: float
+    short_runway: bool = False   # under CRITICAL_RUNWAY_DAYS, so CRITICAL at any score
     dso_days: float
     dpo_days: float              # DPO = (AP/COGS_90d) × 90
     ccc_days: float              # CCC = DSO - DPO (positive = structural cash gap)

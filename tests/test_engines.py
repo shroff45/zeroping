@@ -55,17 +55,18 @@ def allowed(result):
 
 # ── G01-G03: Liquidity ────────────────────────────────────────────────
 
-# G01 and G02 expected CRITICAL (score 20) until DSO was corrected. That score
-# relied on a DSO of 444 days, which divided by net cash flow instead of money in.
+# Until DSO was corrected, the score itself was CRITICAL (20). It relied on a DSO
+# of 444 days. The score is now 32, and the short-runway rule sets the level.
 
-def test_G01_risk_level_high(result):
-    """G01: The demo business is at HIGH risk."""
-    assert result.liquidity.risk_level == "HIGH"
+def test_G01_risk_level_critical(result):
+    """G01: The demo business is CRITICAL because it has under 15 days of cash."""
+    assert result.liquidity.risk_level == "CRITICAL"
+    assert result.liquidity.short_runway
     assert result.liquidity.dso_days == pytest.approx(39.5, abs=0.1)
 
 
 def test_G02_risk_score_in_high_band(result):
-    """G02: Risk score sits in the HIGH band (25 to 49)."""
+    """G02: The score alone would be HIGH (25 to 49)."""
     assert 25 <= result.liquidity.risk_score < 50
 
 

@@ -17,6 +17,7 @@ import time
 
 import streamlit as st
 
+from core.config import CRITICAL_RUNWAY_DAYS
 from core.schemas import AnalysisResult
 from core.money import format_inr
 from ui.styles import risk_badge_html
@@ -37,6 +38,11 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
         risk_badge_html(liq.risk_level, liq.risk_score),
         unsafe_allow_html=True,
     )
+    if liq.short_runway:
+        st.caption(
+            f"Critical because there are fewer than {CRITICAL_RUNWAY_DAYS} days of cash "
+            "above the safety buffer, whatever the score."
+        )
 
     # ── Stat cards ────────────────────────────────────────────
     # Cash balance: spendable_now + buffer (snapshot not on result)
@@ -108,7 +114,8 @@ def render(result: AnalysisResult, narrative: dict | None) -> None:
     # ── Score breakdown ───────────────────────────────────────
     with st.expander("Score breakdown", expanded=False):
         st.caption(
-            "Lower score = worse. CRITICAL < 25. "
+            "Lower score = worse. CRITICAL < 25, "
+            f"or under {CRITICAL_RUNWAY_DAYS} days of cash at any score. "
             "Weights: runway 40%, receivables quality 25%, "
             "quick ratio 20%, DSO 15%."
         )

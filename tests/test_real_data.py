@@ -272,3 +272,16 @@ def test_statement_money_in_reaches_the_snapshot(ledger):
             "monthly_flows": _aggregate_monthly(rows), "money_in": _aggregate_money_in(rows)})
         [m] = [m for m in load_snapshot(s).monthly_history if m.month == "2026-11"]
     assert m.money_in == 20_000
+
+
+# ── Short runway is always critical ───────────────────────────────────
+
+@pytest.mark.parametrize("days,critical", [(0, True), (14.9, True), (15, False), (20, False)])
+def test_under_15_days_of_cash_is_critical_whatever_the_score(days, critical):
+    # No invoices or bills, so every other part of the score is good
+    snap = _snap(receivables=(), payables=(), monthly_costs=300_000.0,
+                 cash_balance=50_000.0 + 10_000 * days)
+    liq = run_pipeline(snap).liquidity
+    assert liq.risk_score >= 25
+    assert (liq.risk_level == "CRITICAL") is critical
+    assert liq.short_runway is critical

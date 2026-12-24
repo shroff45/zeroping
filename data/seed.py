@@ -15,7 +15,7 @@ SCENARIO: Priya Designs, Bengaluru.
              + Sharma Timber (₹35k, Jul 28) + GST (₹28k, Aug 20)
 
 GATES TARGETED:
-  G01: risk_level == HIGH
+  G01: risk_level == CRITICAL (runway under 15 days)
   G02: 25 <= risk_score < 50
   G03: runway_days in [11, 12]  (67000 / 5500_daily_burn ≈ 12.2)
   G04: Apex ANOMALY
